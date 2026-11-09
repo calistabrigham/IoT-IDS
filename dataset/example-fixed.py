@@ -17,16 +17,7 @@ from sklearn.linear_model import SGDClassifier
 from sklearn.metrics import confusion_matrix
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
-
-# Runs os.listdir recursively on a given folder
-# Added by Calista
-def search_files_recursive(path, file_list):
-    for entry in os.listdir(path):
-        full_path = os.path.join(path, entry) # get the full path
-        if os.path.isdir(full_path):  # call recursively if a new folder was found
-            search_files_recursive(full_path, file_list)
-        else: # append to the list if a new file was found
-            file_list.append(full_path)
+from pathlib import Path
 
 
 # ==========================================
@@ -78,8 +69,7 @@ X_columns = [
 y_column = "label"
 
 # Label-mapping dictionaries
-# Modified by Calista to reflect the fact that this project uses
-# only the benign and DoS/DDoS files
+# Modified by Calista to reflect the fact that this project uses only the benign and DoS/DDoS files
 dict_3classes = {
     "BenignTraffic": "Benign",
     "DDoS-RSTFINFlood": "DDoS",
@@ -150,14 +140,9 @@ if not os.path.exists(DATASET_DIRECTORY):
         " DATASET_DIRECTORY."
     )
 
+# Use recursive search to find all CSV files
 # Added by Calista
-csv_files = []
-file_list = []
-search_files_recursive(DATASET_DIRECTORY, file_list) # use recursive search to find all CSV files
-for file in file_list:
-    if file.endswith(".csv"):
-        csv_files.append(file)
-
+csv_files = list(Path(DATASET_DIRECTORY).rglob("*.csv"))
 if not csv_files:
     raise ValueError(f"No CSV files found in '{DATASET_DIRECTORY}'.")
 
@@ -165,6 +150,7 @@ if not csv_files:
 random.seed(42)
 random.shuffle(csv_files)
 
+# Split dataset into training data (first 80%) and testing data (last 20%)
 split_idx = int(len(csv_files) * 0.8)
 training_sets = csv_files[:split_idx]
 test_sets = csv_files[split_idx:]
@@ -236,20 +222,19 @@ def train_and_evaluate(task_name, label_map=None):
         all_classes = np.unique([str(v).strip() for v in label_map.values()])
 
     # SGDClassifier with log_loss provides Logistic Regression incrementally
-    model = SGDClassifier(loss="log_loss", penalty="l2", alpha=1e-4, random_state=42)
+    model = SGDClassifier(loss="log_loss", penalty="l2", alpha=1e-4)
 
     # Training loop
     print("Training...")
     for fname in tqdm(training_sets, desc=f"Training {task_name}"):
         df = load_and_clean_csv(fname, x_cols=X_columns)
         if df.empty:
-             continue
+            continue
 
+        # Standardize data, so that range of values is easy for the model to use
         X = scaler.transform(df[X_columns].to_numpy(dtype=np.float32))
-        y = df[y_column]
-        if label_map:
-            y = y.map(label_map)
 
+        # Map the file to a label using the given label dictionary
         y = df[y_column]
         if label_map:
             clean_map = {str(k).strip(): str(v).strip() for k, v in label_map.items()}
@@ -258,9 +243,7 @@ def train_and_evaluate(task_name, label_map=None):
         # Filter out any rare row where label couldn't be mapped
         valid_mask = np.isin(y, all_classes)
         if not valid_mask.all():
-            X = scaler.transform(
-                df.loc[valid_mask, X_columns].to_numpy(dtype=np.float32)
-            )
+            X = scaler.transform(df.loc[valid_mask, X_columns].to_numpy(dtype=np.float32))
             y = y[valid_mask]
         else:
             X = scaler.transform(df[X_columns].to_numpy(dtype=np.float32))
@@ -282,16 +265,16 @@ def train_and_evaluate(task_name, label_map=None):
         if df.empty:
             continue
 
+        # Map the file to a label using the given label dictionary
         y = df[y_column]
         if label_map:
             clean_map = {str(k).strip(): str(v).strip() for k, v in label_map.items()}
             y = y.map(clean_map)
 
+        # Filter out any rare row where label couldn't be mapped
         valid_mask = np.isin(y, all_classes)
         if not valid_mask.all():
-            X = scaler.transform(
-                df.loc[valid_mask, X_columns].to_numpy(dtype=np.float32)
-            )
+            X = scaler.transform(df.loc[valid_mask, X_columns].to_numpy(dtype=np.float32))
             y = y[valid_mask]
         else:
             X = scaler.transform(df[X_columns].to_numpy(dtype=np.float32))
