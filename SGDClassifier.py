@@ -361,11 +361,14 @@ def evaluate(model, all_classes, task_name, label_map=None):
     #  used scapy to read it instead of using the CSV load function.
     #  Changed from pyshark due to issues running in async loop.
     capture = rdpcap(CAPTURED_DATA)
+    count = 0
 
     for packet in capture:
         try:
             if IP not in packet:
                 continue
+
+            count += 1
 
             # Equivalant to the load and cleaning for CSV
             #  Extracts the packet's features and formats them for the LR testing
@@ -433,7 +436,8 @@ def evaluate(model, all_classes, task_name, label_map=None):
         except AttributeError as e:
             print(f"Issue reading packet data: {e}")
 
-    capture.close()
+    print(f"Analyzed {count} packets.\n {len(threats)} threats:\n")
+    for t,m in zip(threats, metadatas): print(t, m)
     gc.collect()
     
     return threats, metadatas

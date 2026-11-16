@@ -150,6 +150,7 @@ class IntrusionDetectionSystem:
                 threats, metadatas = self.detection_engine.run_model()
                 for threat, metadata in zip(threats, metadatas):
                     self.alert_system.generate_alert(threat, metadata) # generate an alert for each threat
+                time.sleep(3)
             except KeyboardInterrupt:
                 print("Stopping IDS...")
                 self.packet_capture.stop() # stop the packet capture
