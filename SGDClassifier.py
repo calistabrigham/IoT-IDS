@@ -8,23 +8,25 @@ testing we perform in our project.
 -- Calista Brigham
 """
 
+import asyncio
 import gc
 import random
 import os
 import numpy as np
 import pandas as pd
+import pyshark
 from sklearn.linear_model import SGDClassifier
 from sklearn.metrics import confusion_matrix
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from pathlib import Path
 
-
 # ==========================================
 # 1. Configuration & Column Setup
 # ==========================================
 # Change this path to where your CSV files are located
-DATASET_DIRECTORY = "CSV/"
+DATASET_DIRECTORY = "dataset/CSV/"
+CAPTURED_DATA = "captured.pcap"
 
 # Modified by Calista to remove columns not found in actual CSV files
 X_columns = [
@@ -299,13 +301,140 @@ def train_and_evaluate(task_name, label_map=None):
     del total_cm
     gc.collect()
 
+# ==========================================
+# 6. Train Models Function (Incremental and Constant Memory)
+# ==========================================
+def train(task_name, label_map=None):
+    print(f"\n==========================================")
+    print(f" Task: {task_name}")
+    print(f"==========================================")
+
+    # Define all possible classes upfront for SGDClassifier partial_fit
+    if label_map is None:
+        all_classes = np.array([str(k).strip() for k in dict_3classes.keys()])
+    else:
+        all_classes = np.unique([str(v).strip() for v in label_map.values()])
+
+    # SGDClassifier with log_loss provides Logistic Regression incrementally
+    model = SGDClassifier(loss="log_loss", penalty="l2", alpha=1e-4)
+
+    # Training loop
+    print("Training...")
+    for fname in tqdm(training_sets, desc=f"Training {task_name}"):
+        df = load_and_clean_csv(fname, x_cols=X_columns)
+        if df.empty:
+            continue
+
+        # Standardize data, so that range of values is easy for the model to use
+        X = scaler.transform(df[X_columns].to_numpy(dtype=np.float32))
+
+        # Map the file to a label using the given label dictionary
+        y = df[y_column]
+        if label_map:
+            clean_map = {str(k).strip(): str(v).strip() for k, v in label_map.items()}
+            y = y.map(clean_map)
+
+        # Filter out any rare row where label couldn't be mapped
+        valid_mask = np.isin(y, all_classes)
+        if not valid_mask.all():
+            X = scaler.transform(df.loc[valid_mask, X_columns].to_numpy(dtype=np.float32))
+            y = y[valid_mask]
+        else:
+            X = scaler.transform(df[X_columns].to_numpy(dtype=np.float32))
+
+        # Partial fit retains past knowledge without wiping the model
+        if len(y) > 0:
+            model.partial_fit(X, y, classes=all_classes)
+
+        del df, X, y
+        gc.collect()
+
+    return model, all_classes
+
+def evaluate(model, all_classes, task_name, label_map=None):
+    print("Evaluating captured traffic")
+    threats = [] # Packet threat list
+    metadatas = [] # Per-packet metadata list
+
+    # The IDS model reads captured data from .pcap files, so I
+    #  used pyshark to read it instead of using the CSV load function
+    capture = pyshark.FileCapture(input_file=CAPTURED_DATA)
+
+    for packet in capture:
+        try:
+            # Equivalant to the load and cleaning for CSV
+            #  Extracts the packet's features and formats them for the LR testing
+            src_ip = packet.ip.src if hasattr(packet, 'ip') else "N/A"
+            dst_ip = packet.ip.dst if hasattr(packet, 'ip') else "N/A"
+            src_port = packet[packet.transport_layer].srcport if hasattr(packet, 'transport_layer') else "N/A"
+            dst_port = packet[packet.transport_layer].dstport if hasattr(packet, 'transport_layer') else "N/A"
+            packet_len = int(packet.length) if hasattr(packet, 'length') else 0
+            
+            feature_dict = {col: 0 for col in X_columns}
+
+            #TODO: Should this be broken down into sizes per groups of packets (say 100 per src?)
+            feature_dict["Tot size"] = packet_len
+            feature_dict["AVG"] = packet_len
+            feature_dict["Min"] = packet_len
+            feature_dict["Max"] = packet_len
+            
+            if hasattr(packet, 'tcp'):
+                feature_dict["TCP"] = 1
+                feature_dict["fin_flag_number"] = int(packet.tcp.flags_fin) if hasattr(packet.tcp, 'flags_fin') else 0
+                feature_dict["syn_flag_number"] = int(packet.tcp.flags_syn) if hasattr(packet.tcp, 'flags_syn') else 0
+                feature_dict["rst_flag_number"] = int(packet.tcp.flags_reset) if hasattr(packet.tcp, 'flags_reset') else 0
+                feature_dict["psh_flag_number"] = int(packet.tcp.flags_push) if hasattr(packet.tcp, 'flags_push') else 0
+                feature_dict["ack_flag_number"] = int(packet.tcp.flags_ack) if hasattr(packet.tcp, 'flags_ack') else 0
+            elif hasattr(packet, 'udp'):
+                feature_dict["UDP"] = 1
+            else:
+                print("Not an IP packet. Skipping...")
+                continue
+
+            raw_vector = np.array(
+                [[feature_dict[col] for col in X_columns]], 
+                dtype=np.float32
+            )
+
+            X = scaler.transform(raw_vector)
+
+            prediction = model.predict(X)[0]
+            probabilities = model.predict_proba(X)[0]
+            classes = model.classes_
+
+            if prediction == "Attack":
+                class_idx = np.where(classes == "Attack")[0][0]
+                confidence = probabilities[class_idx]
+
+                threat = {
+                    "type": "anomaly",
+                    "confidence": confidence,
+                }
+
+                metadata = {
+                    "source_ip": src_ip,
+                    "destination_ip": dst_ip,
+                    "source_port": src_port,
+                    "destination_port": dst_port
+                }
+
+                threats.append(threat)
+                metadatas.append(metadata)
+
+        except AttributeError as e:
+            print(f"Issue reading packet data: {e}")
+
+    capture.close()
+    gc.collect()
+    
+    return threats, metadatas
 
 # Run for:
 # 1. 17 classes (default labels: 16 attack types + 1 benign)
-train_and_evaluate("17 Classes (Multiclass)", label_map=None)
+#train_and_evaluate("17 Classes (Multiclass)", label_map=None)
 
 # 2. 3 classes (2 attack types + 1 benign)
-train_and_evaluate("3 Classes (Grouped)", label_map=dict_3classes)
+#train_and_evaluate("3 Classes (Grouped)", label_map=dict_3classes)
 
 # 3. 2 classes (attack vs. benign)
-train_and_evaluate("2 Classes (Binary)", label_map=dict_2classes)
+#train_and_evaluate("2 Classes (Binary)", label_map=dict_2classes)
