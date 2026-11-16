@@ -21,6 +21,7 @@ from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from pathlib import Path
 from scapy.all import rdpcap, IP, TCP, UDP
+from trafficanalyzer import TrafficAnalyzer
 
 # ==========================================
 # 1. Configuration & Column Setup
@@ -352,7 +353,7 @@ def train(task_name, label_map=None):
 
     return model, all_classes
 
-def evaluate(model, all_classes, task_name, label_map=None):
+def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=None, traffic_analyzer:TrafficAnalyzer=None):
     print("Evaluating captured traffic")
     threats = [] # Packet threat list
     metadatas = [] # Per-packet metadata list
@@ -381,10 +382,16 @@ def evaluate(model, all_classes, task_name, label_map=None):
             feature_dict = {col: 0 for col in X_columns}
 
             #TODO: Should this be broken down into sizes per groups of packets (say 100 per src?)
+            #       The traffic analyzer does this per packet, so we should store these so that it
+            #       gets saved and isn't recalculated.
             feature_dict["Tot size"] = packet_len
             feature_dict["AVG"] = packet_len
             feature_dict["Min"] = packet_len
             feature_dict["Max"] = packet_len
+
+            if traffic_analyzer:
+                #packet_stats[packet] = traffic_analyzer.analyze_packet(packet)
+                pass
             
             if TCP in packet:
                 feature_dict["TCP"] = 1

@@ -16,10 +16,9 @@ import logging
 import json
 import queue
 import time
-from collections import defaultdict
-from scapy.all import sniff, IP, TCP
 from datetime import datetime
 import detectionengine # to be implemented with logistic-regression, XGBoost, and Laya models
+from trafficanalyzer import TrafficAnalyzer
 
 
 """
@@ -86,47 +85,6 @@ class AlertSystem:
         if alert["confidence"] > 0.8:
             self.logger.critical(f"High confidence threat detected: {json.dumps(alert)}")
 
-class TrafficAnalyzer:
-    def __init__(self):
-        self.connections = defaultdict(list)
-        self.flow_stats = defaultdict(lambda: {
-            'packet_count': 0,
-            'byte_count': 0,
-            'start_time': None,
-            'last_time': None
-        })
-
-    def analyze_packet(self, packet):
-        if IP in packet and TCP in packet:
-            ip_src = packet[IP].src
-            ip_dst = packet[IP].dst
-            port_src = packet[TCP].sport
-            port_dst = packet[TCP].dport
-
-            flow_key = (ip_src, ip_dst, port_src, port_dst)
-
-            # Update flow statistics
-            stats = self.flow_stats[flow_key]
-            stats['packet_count'] += 1
-            stats['byte_count'] += len(packet)
-            current_time = packet.time
-
-            if not stats['start_time']:
-                stats['start_time'] = current_time
-            stats['last_time'] = current_time
-
-            return self.extract_features(packet, stats)
-
-    def extract_features(self, packet, stats):
-        return {
-            'packet_size': len(packet),
-            'flow_duration': stats['last_time'] - stats['start_time'],
-            'packet_rate': stats['packet_count'] / (stats['last_time'] - stats['start_time']),
-            'byte_rate': stats['byte_count'] / (stats['last_time'] - stats['start_time']),
-            'tcp_flags': packet[TCP].flags,
-            'window_size': packet[TCP].window
-        }
-
 """
 Handles running all the components of the IDS
 """
@@ -143,11 +101,13 @@ class IntrusionDetectionSystem:
         print(f"Starting IDS on interface {self.interface}")
         #self.packet_capture.start() # start the packet capture
 
+        packet_stats = {} # database of packet data TODO: flush at specific size?
+
         # Run until a keyboard interrupt is received
         while True:
             try:
                 # Run the ML model on the packets captured so far
-                threats, metadatas = self.detection_engine.run_model()
+                threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats)
                 for threat, metadata in zip(threats, metadatas):
                     self.alert_system.generate_alert(threat, metadata) # generate an alert for each threat
                 time.sleep(3)
