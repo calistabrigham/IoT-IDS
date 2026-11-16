@@ -20,6 +20,7 @@ from sklearn.metrics import confusion_matrix
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from pathlib import Path
+from scapy.all import rdpcap, IP, TCP, UDP
 
 # ==========================================
 # 1. Configuration & Column Setup
@@ -357,18 +358,22 @@ def evaluate(model, all_classes, task_name, label_map=None):
     metadatas = [] # Per-packet metadata list
 
     # The IDS model reads captured data from .pcap files, so I
-    #  used pyshark to read it instead of using the CSV load function
-    capture = pyshark.FileCapture(input_file=CAPTURED_DATA)
+    #  used scapy to read it instead of using the CSV load function.
+    #  Changed from pyshark due to issues running in async loop.
+    capture = rdpcap(CAPTURED_DATA)
 
     for packet in capture:
         try:
+            if IP not in packet:
+                continue
+
             # Equivalant to the load and cleaning for CSV
             #  Extracts the packet's features and formats them for the LR testing
-            src_ip = packet.ip.src if hasattr(packet, 'ip') else "N/A"
-            dst_ip = packet.ip.dst if hasattr(packet, 'ip') else "N/A"
-            src_port = packet[packet.transport_layer].srcport if hasattr(packet, 'transport_layer') else "N/A"
-            dst_port = packet[packet.transport_layer].dstport if hasattr(packet, 'transport_layer') else "N/A"
-            packet_len = int(packet.length) if hasattr(packet, 'length') else 0
+            src_ip = packet[IP].src
+            dst_ip = packet[IP].dst
+            src_port = "N/A"
+            dst_port = "N/A"
+            packet_len = len(packet)
             
             feature_dict = {col: 0 for col in X_columns}
 
@@ -378,17 +383,21 @@ def evaluate(model, all_classes, task_name, label_map=None):
             feature_dict["Min"] = packet_len
             feature_dict["Max"] = packet_len
             
-            if hasattr(packet, 'tcp'):
+            if TCP in packet:
                 feature_dict["TCP"] = 1
-                feature_dict["fin_flag_number"] = int(packet.tcp.flags_fin) if hasattr(packet.tcp, 'flags_fin') else 0
-                feature_dict["syn_flag_number"] = int(packet.tcp.flags_syn) if hasattr(packet.tcp, 'flags_syn') else 0
-                feature_dict["rst_flag_number"] = int(packet.tcp.flags_reset) if hasattr(packet.tcp, 'flags_reset') else 0
-                feature_dict["psh_flag_number"] = int(packet.tcp.flags_push) if hasattr(packet.tcp, 'flags_push') else 0
-                feature_dict["ack_flag_number"] = int(packet.tcp.flags_ack) if hasattr(packet.tcp, 'flags_ack') else 0
-            elif hasattr(packet, 'udp'):
+                src_port = packet[TCP].sport
+                dst_port = packet[TCP].dport
+                flags = packet[TCP].flags
+                feature_dict["fin_flag_number"] = 1 if 'F' in flags else 0
+                feature_dict["syn_flag_number"] = 1 if 'S' in flags else 0
+                feature_dict["rst_flag_number"] = 1 if 'R' in flags else 0
+                feature_dict["psh_flag_number"] = 1 if 'P' in flags else 0
+                feature_dict["ack_flag_number"] = 1 if 'A' in flags else 0
+            elif UDP in packet:
                 feature_dict["UDP"] = 1
+                src_port = packet[UDP].sport
+                dst_port = packet[UDP].dport
             else:
-                print("Not an IP packet. Skipping...")
                 continue
 
             raw_vector = np.array(
