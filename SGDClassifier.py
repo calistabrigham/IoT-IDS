@@ -354,7 +354,7 @@ def train(task_name, label_map=None):
     return model, all_classes
 
 def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=None, traffic_analyzer:TrafficAnalyzer=None):
-    print("Evaluating captured traffic")
+    print("Evaluating captured traffic...")
     threats = [] # Packet threat list
     metadatas = [] # Per-packet metadata list
 
@@ -378,20 +378,21 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
             src_port = "N/A"
             dst_port = "N/A"
             packet_len = len(packet)
-            
-            feature_dict = {col: 0 for col in X_columns}
-
-            #TODO: Should this be broken down into sizes per groups of packets (say 100 per src?)
-            #       The traffic analyzer does this per packet, so we should store these so that it
-            #       gets saved and isn't recalculated.
-            feature_dict["Tot size"] = packet_len
-            feature_dict["AVG"] = packet_len
-            feature_dict["Min"] = packet_len
-            feature_dict["Max"] = packet_len
 
             if traffic_analyzer:
-                #packet_stats[packet] = traffic_analyzer.analyze_packet(packet)
-                pass
+                feature_dict = traffic_analyzer.analyze_packet(packet)
+                if not feature_dict:
+                    feature_dict = {col: 0 for col in X_columns}
+            else:
+                feature_dict = {col: 0 for col in X_columns}
+
+                #TODO: Should this be broken down into sizes per groups of packets (say 100 per src?)
+                #       The traffic analyzer does this per packet, so we should store these so that it
+                #       gets saved and isn't recalculated.
+                feature_dict["Tot size"] = packet_len
+                feature_dict["AVG"] = packet_len
+                feature_dict["Min"] = packet_len
+                feature_dict["Max"] = packet_len
             
             if TCP in packet:
                 feature_dict["TCP"] = 1
@@ -411,7 +412,7 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
                 continue
 
             raw_vector = np.array(
-                [[feature_dict[col] for col in X_columns]], 
+                [[feature_dict.get(col, 0.0) for col in X_columns]], 
                 dtype=np.float32
             )
 
@@ -420,6 +421,8 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
             prediction = model.predict(X)[0]
             probabilities = model.predict_proba(X)[0]
             classes = model.classes_
+
+            print(probabilities)
 
             if prediction == "Attack":
                 class_idx = np.where(classes == "Attack")[0][0]
