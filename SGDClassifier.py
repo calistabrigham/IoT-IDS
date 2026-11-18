@@ -28,7 +28,10 @@ from trafficanalyzer import TrafficAnalyzer
 # ==========================================
 # Change this path to where your CSV files are located
 DATASET_DIRECTORY = "dataset/CSV/"
+# Change this path to where your pcap is located
 CAPTURED_DATA = "captured.pcap"
+# Change this to adjust the size of the packet window
+WINDOW_SIZE = 100
 
 # Modified by Calista to remove columns not found in actual CSV files
 X_columns = [
@@ -364,7 +367,82 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
     capture = rdpcap(CAPTURED_DATA)
     count = 0
 
-    for packet in capture:
+    for i in range(0, len(capture), WINDOW_SIZE):
+        window = capture[i:i+WINDOW_SIZE]
+
+        try:
+            count += len(window) # May be less than WINDOW_SIZE at end of array
+            
+            si = 0
+            sample = window[si]
+            sampled = False
+            while not sampled and si < len(window):
+                if IP not in sample:
+                    si += 1
+                else:
+                    sampled = True
+            # No IP packets to sample
+            if not sampled:
+                continue
+
+            src_ip = sample[IP].src
+            dst_ip = sample[IP].dst
+            src_port = "N/A"
+            dst_port = "N/A"
+            if TCP in sample:
+                src_port = sample[IP].sport
+                dst_port = sample[IP].dport
+            elif UDP in sample:
+                src_port = sample[UDP].sport
+                dst_port = sample[UDP].dport
+
+            if traffic_analyzer:
+                feature_dict = traffic_analyzer.extract_features_from_window(window)
+            else:
+                feature_dict = {col: 0 for col in X_columns}
+
+            raw_vector = np.array(
+                [[feature_dict.get(col, 0.0) for col in X_columns]], 
+                dtype=np.float32
+            )
+
+            X = scaler.transform(raw_vector)
+
+            prediction = model.predict(X)[0]
+            probabilities = model.predict_proba(X)[0]
+            classes = model.classes_
+
+            if prediction == "Attack":
+                class_idx = np.where(classes == "Attack")[0][0]
+                confidence = probabilities[class_idx]
+
+                threat = {
+                    "type": "anomaly",
+                    "confidence": confidence,
+                }
+
+                metadata = {
+                    "source_ip": src_ip,
+                    "destination_ip": dst_ip,
+                    "source_port": src_port,
+                    "destination_port": dst_port
+                }
+
+                threats.append(threat)
+                metadatas.append(metadata)
+
+        except AttributeError as e:
+            print(f"Issue reading packet data: {e}")
+
+    print(f"Analyzed {count} packets.\n {len(threats)} threats:\n")
+    for i,t,m in zip(range(len(threats)), threats, metadatas): 
+        if t.get("type") == "anomaly":
+            print(f"{i:04d}) Confidence: {t["confidence"]} | {m["source_ip"]}:{m["source_port"]} -> {m["destination_ip"]}:{m["destination_port"]}")
+    gc.collect()
+    
+    return threats, metadatas
+
+    """for packet in capture:
         try:
             if IP not in packet:
                 continue
@@ -451,7 +529,7 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
     gc.collect()
     
     return threats, metadatas
-
+    """
 # Run for:
 # 1. 17 classes (default labels: 16 attack types + 1 benign)
 #train_and_evaluate("17 Classes (Multiclass)", label_map=None)

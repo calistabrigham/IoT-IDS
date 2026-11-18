@@ -4,6 +4,8 @@ import SGDClassifier
 from trafficanalyzer import TrafficAnalyzer
 from scapy.all import rdpcap, IP, TCP, UDP
 
+WINDOW_SIZE = 100
+
 class DetectionEngine:
     syn_flag_key = 'syn_flag_number'
 
@@ -61,23 +63,23 @@ class DetectionEngine:
 
             capture = rdpcap(SGDClassifier.CAPTURED_DATA)
 
-            features = {
-                "packet_size": 0,
-                "packet_rate": 0,
-                "byte_rate": 0,
-            }
-            for packet in capture:
-                features = traffic_analyzer.analyze_packet(packet)
+            features = {}
+            #TODO: Move window size to .config file (used in multiple places)
+            for i in range(0, len(capture), WINDOW_SIZE):
+                window = capture[i:i+WINDOW_SIZE]
+                features = traffic_analyzer.analyze_packet(window)
                 if features:
                     sig_threats = self.detect_threats(features)
                     if sig_threats:
+                        sample = window[0] #TODO: si
+                        
                         for threat in sig_threats:
                             threats.append(threat)
                             metadata.append({
-                                "source_ip": packet[IP].src if IP in packet else "N/A",
-                                "destination_ip": packet[IP].dst if IP in packet else "N/A",
-                                "source_port": packet[IP].sport if IP in packet else (packet[UDP].sport if UDP in packet else "N/A"),
-                                "destination_port": packet[IP].dport if IP in packet else (packet[UDP].dport if UDP in packet else "N/A"),
+                                "source_ip": sample[IP].src if IP in sample else "N/A",
+                                "destination_ip": sample[IP].dst if IP in sample else "N/A",
+                                "source_port": sample[IP].sport if IP in sample else (sample[UDP].sport if UDP in sample else "N/A"),
+                                "destination_port": sample[IP].dport if IP in sample else (sample[UDP].dport if UDP in sample else "N/A"),
                             })
 
             lr_threats, lr_meta = SGDClassifier.evaluate(
