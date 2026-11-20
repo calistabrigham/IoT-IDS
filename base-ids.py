@@ -9,6 +9,7 @@ I took open-source code and adapted it to my purposes. I did not have it write m
 -- Calista Brigham
 """
 
+import argparse
 import pyshark
 import asyncio
 import threading
@@ -20,12 +21,13 @@ from datetime import datetime
 import detectionengine # to be implemented with logistic-regression, XGBoost, and Laya models
 from trafficanalyzer import TrafficAnalyzer
 
+CONFIG_FILE = "ids.config"
 
 """
 Handles continuously capture packets on a given interface using pyshark
 """
 class PacketCapture:
-    def __init__(self, interface="Wi-Fi"):
+    def __init__(self, interface="eth0"):
         self.interface = interface # the network interface on which to run the packet capture
         self.packets = None # the pyshark handle
         self.thread = None # the thread to handle the packet capture
@@ -89,17 +91,20 @@ class AlertSystem:
 Handles running all the components of the IDS
 """
 class IntrusionDetectionSystem:
-    def __init__(self, interface="Wi-Fi"):
+    def __init__(self, interface="eth0"):
         self.interface = interface # the network interface to monitor
         self.packet_capture = PacketCapture(interface=self.interface) # a packet-capture instance
         self.detection_engine = detectionengine.DetectionEngine() # a detection-engine instance
         self.alert_system = AlertSystem() # an alert-system instance
         self.traffic_analyzer = TrafficAnalyzer()
 
-    # Starts the IDS on the given interface
-    def start(self):
-        print(f"Starting IDS on interface {self.interface}")
-        #self.packet_capture.start() # start the packet capture
+    # Starts the IDS on the given interface or an offline file
+    def start(self, live=True):
+        if live:
+            print(f"Starting IDS on interface {self.interface}")
+            self.packet_capture.start() #start the packet capture
+        else:
+            print(f"Starting IDS in offline mode")
 
         packet_stats = {} # database of packet data TODO: flush at specific size?
 
@@ -110,7 +115,7 @@ class IntrusionDetectionSystem:
                 threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats)
                 for threat, metadata in zip(threats, metadatas):
                     self.alert_system.generate_alert(threat, metadata) # generate an alert for each threat
-                time.sleep(3)
+                time.sleep(3) 
             except KeyboardInterrupt:
                 print("Stopping IDS...")
                 self.packet_capture.stop() # stop the packet capture
@@ -118,9 +123,11 @@ class IntrusionDetectionSystem:
 
 
 if __name__ == "__main__":        
+    arg_parser = argparse.ArgumentParser("IDS System")
+    arg_parser.add_argument("-o", "--offline", action="store_true", help="Run model against .pcap file instead of live capture")
+    args = arg_parser.parse_args()
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     ids = IntrusionDetectionSystem()
-    ids.start()
-    # ids.detection_engine.train_model()
-    # ids.detection_engine.test_model()
+    ids.start(live=(not args.offline))

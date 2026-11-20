@@ -2,7 +2,7 @@ from sklearn.linear_model import LogisticRegression
 import numpy as np
 import SGDClassifier
 from trafficanalyzer import TrafficAnalyzer
-from scapy.all import rdpcap, IP, TCP, UDP
+from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
 
 WINDOW_SIZE = 100
 
@@ -65,13 +65,14 @@ class DetectionEngine:
 
             features = {}
             #TODO: Move window size to .config file (used in multiple places)
+            #TODO: Skip when window size would be too small to analyze? Say <50%?
             for i in range(0, len(capture), WINDOW_SIZE):
                 window = capture[i:i+WINDOW_SIZE]
                 features = traffic_analyzer.analyze_packet(window)
                 if features:
                     sig_threats = self.detect_threats(features)
                     if sig_threats:
-                        sample = window[0] #TODO: si
+                        sample = window[0] #TODO: si for sampling?
                         
                         for threat in sig_threats:
                             threats.append(threat)
@@ -91,6 +92,12 @@ class DetectionEngine:
             )
             threats += lr_threats
             metadata += lr_meta
+
+        except Scapy_Exception as e:
+            if "No data could be read!" in str(e):
+                return threats, metadata
+            else:
+                raise
         except:
             raise
         #except Exception as e:

@@ -11,6 +11,8 @@ testing we perform in our project.
 import asyncio
 import gc
 import random
+import json
+import logging
 import os
 import numpy as np
 import pandas as pd
@@ -20,18 +22,34 @@ from sklearn.metrics import confusion_matrix
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from pathlib import Path
-from scapy.all import rdpcap, IP, TCP, UDP
+from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
 from trafficanalyzer import TrafficAnalyzer
 
 # ==========================================
 # 1. Configuration & Column Setup
 # ==========================================
-# Change this path to where your CSV files are located
-DATASET_DIRECTORY = "dataset/CSV/"
-# Change this path to where your pcap is located
-CAPTURED_DATA = "captured.pcap"
-# Change this to adjust the size of the packet window
-WINDOW_SIZE = 100
+logger = logging.Logger("SGDClassifier")
+CONFIG_FILE = "ids.config"
+with open(CONFIG_FILE) as f:
+    config = dict(json.loads(f.read()))
+    # Where your CSV files are located
+    DATASET_DIRECTORY = config.get("DATASET_DIRECTORY", "dataset/CSV/")
+    # Where your pcap is located
+    CAPTURED_DATA = config.get("CAPTURED_DATA", "captured.pcap")
+    # Adjusts the size of the packet window
+    WINDOW_SIZE = int(config.get("WINDOW_SIZE", 100))
+    logger.log(logging.DEBUG, 
+               """
+               ===Loaded settings===\n
+               Dataset directory: %s\n
+               Capture file: %s\n
+               Packet window size: %d
+               """,
+               DATASET_DIRECTORY,
+               CAPTURED_DATA,
+               WINDOW_SIZE
+    )
+    
 
 # Modified by Calista to remove columns not found in actual CSV files
 X_columns = [
@@ -161,15 +179,16 @@ random.shuffle(csv_files)
 split_idx = int(len(csv_files) * 0.8)
 training_sets = csv_files[:split_idx]
 test_sets = csv_files[split_idx:]
-print(
-    f"Found {len(csv_files)} files. Train: {len(training_sets)}, Test:"
+logger.log(
+    logging.INFO,
+    f"Found {len(csv_files)} files. Train: {len(training_sets)}, Test:\n" + \
     f" {len(test_sets)}"
 )
 
 # ==========================================
 # 4. Fit StandardScaler (Incremental)
 # ==========================================
-print("\n--- Fitting Scaler (using partial_fit) ---")
+logger.log(logging.INFO, "\n--- Fitting Scaler (using partial_fit) ---")
 scaler = StandardScaler()
 for fname in tqdm(training_sets, desc="Scaling"):
     chunk = load_and_clean_csv(fname, x_cols=X_columns)
@@ -310,9 +329,11 @@ def train_and_evaluate(task_name, label_map=None):
 # 6. Train Models Function (Incremental and Constant Memory)
 # ==========================================
 def train(task_name, label_map=None):
-    print(f"\n==========================================")
-    print(f" Task: {task_name}")
-    print(f"==========================================")
+    logger.log(logging.INFO,
+        f"\n==========================================" \
+        + f"\nTask: {task_name}" \
+        + f"\n=========================================="
+    )
 
     # Define all possible classes upfront for SGDClassifier partial_fit
     if label_map is None:
@@ -324,7 +345,7 @@ def train(task_name, label_map=None):
     model = SGDClassifier(loss="log_loss", penalty="l2", alpha=1e-4)
 
     # Training loop
-    print("Training...")
+    logger.log(logging.INFO, "Training...")
     for fname in tqdm(training_sets, desc=f"Training {task_name}"):
         df = load_and_clean_csv(fname, x_cols=X_columns)
         if df.empty:
@@ -357,14 +378,21 @@ def train(task_name, label_map=None):
     return model, all_classes
 
 def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=None, traffic_analyzer:TrafficAnalyzer=None):
-    print("Evaluating captured traffic...")
+    logger.log(logging.INFO, "Evaluating captured traffic...")
     threats = [] # Packet threat list
     metadatas = [] # Per-packet metadata list
 
     # The IDS model reads captured data from .pcap files, so I
     #  used scapy to read it instead of using the CSV load function.
     #  Changed from pyshark due to issues running in async loop.
-    capture = rdpcap(CAPTURED_DATA)
+    try:
+        capture = rdpcap(CAPTURED_DATA)
+    except Scapy_Exception as e:
+        if "No data could be read!" in str(e):
+            return threats, metadata
+        else:
+            logger.error(e)
+            raise
     count = 0
 
     for i in range(0, len(capture), WINDOW_SIZE):
@@ -432,110 +460,12 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
                 metadatas.append(metadata)
 
         except AttributeError as e:
-            print(f"Issue reading packet data: {e}")
+            logger.log(logging.INFO, f"Issue reading packet data: {e}")
 
-    print(f"Analyzed {count} packets.\n {len(threats)} threats:\n")
+    logger.log(logging.INFO, f"Analyzed {count} packets.\n {len(threats)} threats:\n")
     for i,t,m in zip(range(len(threats)), threats, metadatas): 
         if t.get("type") == "anomaly":
-            print(f"{i:04d}) Confidence: {t["confidence"]} | {m["source_ip"]}:{m["source_port"]} -> {m["destination_ip"]}:{m["destination_port"]}")
+            logger.log(logging.INFO, f"{i:04d}) Confidence: {t["confidence"]} | {m["source_ip"]}:{m["source_port"]} -> {m["destination_ip"]}:{m["destination_port"]}")
     gc.collect()
     
     return threats, metadatas
-
-    """for packet in capture:
-        try:
-            if IP not in packet:
-                continue
-
-            count += 1
-
-            # Equivalant to the load and cleaning for CSV
-            #  Extracts the packet's features and formats them for the LR testing
-            src_ip = packet[IP].src
-            dst_ip = packet[IP].dst
-            src_port = "N/A"
-            dst_port = "N/A"
-            packet_len = len(packet)
-
-            if traffic_analyzer:
-                feature_dict = traffic_analyzer.analyze_packet(packet)
-                if not feature_dict:
-                    feature_dict = {col: 0 for col in X_columns}
-            else:
-                feature_dict = {col: 0 for col in X_columns}
-
-                #TODO: Should this be broken down into sizes per groups of packets (say 100 per src?)
-                #       The traffic analyzer does this per packet, so we should store these so that it
-                #       gets saved and isn't recalculated.
-                feature_dict["Tot size"] = packet_len
-                feature_dict["AVG"] = packet_len
-                feature_dict["Min"] = packet_len
-                feature_dict["Max"] = packet_len
-            
-            if TCP in packet:
-                feature_dict["TCP"] = 1
-                src_port = packet[TCP].sport
-                dst_port = packet[TCP].dport
-                flags = packet[TCP].flags
-                feature_dict["fin_flag_number"] = 1 if 'F' in flags else 0
-                feature_dict["syn_flag_number"] = 1 if 'S' in flags else 0
-                feature_dict["rst_flag_number"] = 1 if 'R' in flags else 0
-                feature_dict["psh_flag_number"] = 1 if 'P' in flags else 0
-                feature_dict["ack_flag_number"] = 1 if 'A' in flags else 0
-            elif UDP in packet:
-                feature_dict["UDP"] = 1
-                src_port = packet[UDP].sport
-                dst_port = packet[UDP].dport
-            else:
-                continue
-
-            raw_vector = np.array(
-                [[feature_dict.get(col, 0.0) for col in X_columns]], 
-                dtype=np.float32
-            )
-
-            X = scaler.transform(raw_vector)
-
-            prediction = model.predict(X)[0]
-            probabilities = model.predict_proba(X)[0]
-            classes = model.classes_
-
-            print(probabilities)
-
-            if prediction == "Attack":
-                class_idx = np.where(classes == "Attack")[0][0]
-                confidence = probabilities[class_idx]
-
-                threat = {
-                    "type": "anomaly",
-                    "confidence": confidence,
-                }
-
-                metadata = {
-                    "source_ip": src_ip,
-                    "destination_ip": dst_ip,
-                    "source_port": src_port,
-                    "destination_port": dst_port
-                }
-
-                threats.append(threat)
-                metadatas.append(metadata)
-
-        except AttributeError as e:
-            print(f"Issue reading packet data: {e}")
-
-    print(f"Analyzed {count} packets.\n {len(threats)} threats:\n")
-    for t,m in zip(threats, metadatas): print(t, m)
-    gc.collect()
-    
-    return threats, metadatas
-    """
-# Run for:
-# 1. 17 classes (default labels: 16 attack types + 1 benign)
-#train_and_evaluate("17 Classes (Multiclass)", label_map=None)
-
-# 2. 3 classes (2 attack types + 1 benign)
-#train_and_evaluate("3 Classes (Grouped)", label_map=dict_3classes)
-
-# 3. 2 classes (attack vs. benign)
-#train_and_evaluate("2 Classes (Binary)", label_map=dict_2classes)
