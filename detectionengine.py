@@ -57,6 +57,7 @@ class DetectionEngine:
     uses ML algorithm to perform per-packet analysis with LR.
     """
     def run_model(self, traffic_analyzer: TrafficAnalyzer, packet_stats: dict):
+        print("Running model...")
         threats = []
         metadata = []
         try:
@@ -104,3 +105,6 @@ class DetectionEngine:
         #    print(f"An unexpected error has occured: {e}")
         
         return threats, metadata
+
+    def train_and_evaluate(self, task_name):
+        SGDClassifier.train_and_evaluate(task_name)

@@ -80,12 +80,13 @@ class AlertSystem:
             "details": threat
         }
 
-        # Log all alerts as warnings by default
-        self.logger.warning(json.dumps(alert))
-
-        # Escalate alert if confidence > 0.8
+        # Log alert as critical if confidence > 0.8
         if alert["confidence"] > 0.8:
             self.logger.critical(f"High confidence threat detected: {json.dumps(alert)}")
+        # Otherwise, log alert as warning
+        else:
+            self.logger.warning(json.dumps(alert))
+
 
 """
 Handles running all the components of the IDS
@@ -115,19 +116,21 @@ class IntrusionDetectionSystem:
                 threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats)
                 for threat, metadata in zip(threats, metadatas):
                     self.alert_system.generate_alert(threat, metadata) # generate an alert for each threat
-                time.sleep(3) 
+                time.sleep(3)
             except KeyboardInterrupt:
                 print("Stopping IDS...")
                 self.packet_capture.stop() # stop the packet capture
+                self.detection_engine.train_and_evaluate("Logistic Regression")
                 break
 
 
 if __name__ == "__main__":        
     arg_parser = argparse.ArgumentParser("IDS System")
     arg_parser.add_argument("-o", "--offline", action="store_true", help="Run model against .pcap file instead of live capture")
+    arg_parser.add_argument("-i", "--interface", help="Run model on a specified network interface")
     args = arg_parser.parse_args()
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    ids = IntrusionDetectionSystem()
+    ids = IntrusionDetectionSystem(args.interface)
     ids.start(live=(not args.offline))

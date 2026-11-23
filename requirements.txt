@@ -1,3 +1,6 @@
 scikit-learn
 pyshark
+scapy
 pandas
+tqdm
+laya

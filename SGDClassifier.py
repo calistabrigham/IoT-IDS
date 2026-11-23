@@ -237,10 +237,6 @@ def compute_metrics_from_cm(cm):
 # 6. Train Models Function (Incremental and Constant Memory)
 # ==========================================
 def train_and_evaluate(task_name, label_map=None):
-    print(f"\n==========================================")
-    print(f" Task: {task_name}")
-    print(f"==========================================")
-
     # Define all possible classes upfront for SGDClassifier partial_fit
     if label_map is None:
         all_classes = np.array([str(k).strip() for k in dict_3classes.keys()])
@@ -251,8 +247,7 @@ def train_and_evaluate(task_name, label_map=None):
     model = SGDClassifier(loss="log_loss", penalty="l2", alpha=1e-4)
 
     # Training loop
-    print("Training...")
-    for fname in tqdm(training_sets, desc=f"Training {task_name}"):
+    for fname in tqdm(training_sets, desc=f"Training"):
         df = load_and_clean_csv(fname, x_cols=X_columns)
         if df.empty:
             continue
@@ -282,11 +277,10 @@ def train_and_evaluate(task_name, label_map=None):
         gc.collect()
 
     # --- Evaluation Loop (Streaming Confusion Matrix) ---
-    print("Evaluating...")
     # Small fixed-size integer matrix (only a few KB)
     total_cm = np.zeros((len(all_classes), len(all_classes)), dtype=np.int64)
 
-    for fname in tqdm(test_sets, desc=f"Testing {task_name}"):
+    for fname in tqdm(test_sets, desc=f"Evaluating"):
         df = load_and_clean_csv(fname, x_cols=X_columns)
         if df.empty:
             continue
