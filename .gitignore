@@ -1,2 +1,5 @@
 captured.pcap
 ids_alerts.log
+__pycache__/
+*.pcap
+*.pyc
