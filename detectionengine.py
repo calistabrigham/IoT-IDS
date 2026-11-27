@@ -1,6 +1,6 @@
 from sklearn.linear_model import LogisticRegression
 import numpy as np
-import SGDClassifier
+import LR
 from trafficanalyzer import TrafficAnalyzer
 from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
 
@@ -11,7 +11,31 @@ class DetectionEngine:
 
     def __init__(self):
         self.signature_rules = self.load_signature_rules()
-        self.model, self.all_classes = SGDClassifier.train("Logistic Regression Training", SGDClassifier.dict_2classes)
+        self.X_train, self.y_train, self.X_test, self.y_test = LR.load_and_split_data()
+        self.scaler = LR.fit_scaler(X_train=self.X_train)
+        
+        self.model_binary = LR.train(
+            task_name="LR Model - Binary",
+            X_train=self.X_train,
+            y_train=self.y_train,
+            scaler=self.scaler,
+            label_map=LR.dict_2classes
+        )
+        
+        self.model_grouped = LR.train(
+            task_name="LR Model - Grouped",
+            X_train=self.X_train,
+            y_train=self.y_train,
+            scaler=self.scaler,
+            label_map=LR.dict_3classes
+        )
+        
+        self.model_multiclass = LR.train(
+            task_name="LR Model - Multiclass",
+            X_train=self.X_train,
+            y_train=self.y_train,
+            scaler=self.scaler
+        )
 
     def load_signature_rules(self):
         return {
@@ -56,55 +80,81 @@ class DetectionEngine:
     Analyzes current network conditions (signature-based) and then
     uses ML algorithm to perform per-packet analysis with LR.
     """
-    def run_model(self, traffic_analyzer: TrafficAnalyzer, packet_stats: dict):
-        print("Running model...")
-        threats = []
-        metadata = []
-        try:
+    # def run_model(self, traffic_analyzer: TrafficAnalyzer, packet_stats: dict):
+    #     threats = []
+    #     metadata = []
+    #     try:
 
-            capture = rdpcap(SGDClassifier.CAPTURED_DATA)
+    #         capture = rdpcap(SGDClassifier.CAPTURED_DATA)
 
-            features = {}
-            #TODO: Move window size to .config file (used in multiple places)
-            #TODO: Skip when window size would be too small to analyze? Say <50%?
-            for i in range(0, len(capture), WINDOW_SIZE):
-                window = capture[i:i+WINDOW_SIZE]
-                features = traffic_analyzer.analyze_packet(window)
-                if features:
-                    sig_threats = self.detect_threats(features)
-                    if sig_threats:
-                        sample = window[0] #TODO: si for sampling?
+    #         features = {}
+    #         #TODO: Move window size to .config file (used in multiple places)
+    #         #TODO: Skip when window size would be too small to analyze? Say <50%?
+    #         for i in range(0, len(capture), WINDOW_SIZE):
+    #             window = capture[i:i+WINDOW_SIZE]
+    #             features = traffic_analyzer.analyze_packet(window)
+    #             if features:
+    #                 sig_threats = self.detect_threats(features)
+    #                 if sig_threats:
+    #                     sample = window[0] #TODO: si for sampling?
                         
-                        for threat in sig_threats:
-                            threats.append(threat)
-                            metadata.append({
-                                "source_ip": sample[IP].src if IP in sample else "N/A",
-                                "destination_ip": sample[IP].dst if IP in sample else "N/A",
-                                "source_port": sample[IP].sport if IP in sample else (sample[UDP].sport if UDP in sample else "N/A"),
-                                "destination_port": sample[IP].dport if IP in sample else (sample[UDP].dport if UDP in sample else "N/A"),
-                            })
+    #                     for threat in sig_threats:
+    #                         threats.append(threat)
+    #                         metadata.append({
+    #                             "source_ip": sample[IP].src if IP in sample else "N/A",
+    #                             "destination_ip": sample[IP].dst if IP in sample else "N/A",
+    #                             "source_port": sample[IP].sport if IP in sample else (sample[UDP].sport if UDP in sample else "N/A"),
+    #                             "destination_port": sample[IP].dport if IP in sample else (sample[UDP].dport if UDP in sample else "N/A"),
+    #                         })
 
-            lr_threats, lr_meta = SGDClassifier.evaluate(
-                self.model, self.all_classes,
-                "Logistic Regression Evaluation",
-                SGDClassifier.dict_2classes,
-                packet_stats,
-                traffic_analyzer
-            )
-            threats += lr_threats
-            metadata += lr_meta
+    #         lr_threats, lr_meta = SGDClassifier.evaluate(
+    #             self.model_binary, self.all_classes,
+    #             "Logistic Regression Evaluation - Binary",
+    #             SGDClassifier.dict_2classes,
+    #             packet_stats,
+    #             traffic_analyzer
+    #         )
+    #         threats += lr_threats
+    #         metadata += lr_meta
 
-        except Scapy_Exception as e:
-            if "No data could be read!" in str(e):
-                return threats, metadata
-            else:
-                raise
-        except:
-            raise
-        #except Exception as e:
-        #    print(f"An unexpected error has occured: {e}")
+    #     except Scapy_Exception as e:
+    #         if "No data could be read!" in str(e):
+    #             return threats, metadata
+    #         else:
+    #             raise
+    #     except:
+    #         raise
+    #     #except Exception as e:
+    #     #    print(f"An unexpected error has occured: {e}")
         
-        return threats, metadata
+    #     return threats, metadata
 
-    def train_and_evaluate(self, task_name):
-        SGDClassifier.train_and_evaluate(task_name)
+    def test_on_dataset(self):
+        # Test binary classification (Benign vs. Attack)
+        LR.test(
+            task_name="LR Model - Binary",
+            model=self.model_binary,
+            X_test=self.X_test,
+            y_test=self.y_test,
+            scaler=self.scaler,
+            label_map=LR.dict_2classes
+        )
+
+        # Test grouped classification (Benign vs. DoS vs. DDoS)
+        LR.test(
+            task_name="LR Model - Grouped",
+            model=self.model_grouped,
+            X_test=self.X_test,
+            y_test=self.y_test,
+            scaler=self.scaler,
+            label_map=LR.dict_3classes
+        )
+
+        # Test multiclass classification (Benign vs. specific attack types)
+        LR.test(
+            task_name="LR Model - Multiclass",
+            model=self.model_multiclass,
+            X_test=self.X_test,
+            y_test=self.y_test,
+            scaler=self.scaler
+        )

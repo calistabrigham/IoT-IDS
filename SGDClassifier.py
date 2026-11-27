@@ -49,9 +49,8 @@ with open(CONFIG_FILE) as f:
                CAPTURED_DATA,
                WINDOW_SIZE
     )
-    
 
-# Modified by Calista to remove columns not found in actual CSV files
+
 X_columns = [
     "Header_Length",
     "Protocol Type",
@@ -234,100 +233,10 @@ def compute_metrics_from_cm(cm):
     return acc, macro_prec, macro_rec, macro_f1
 
 # ==========================================
-# 6. Train Models Function (Incremental and Constant Memory)
-# ==========================================
-def train_and_evaluate(task_name, label_map=None):
-    # Define all possible classes upfront for SGDClassifier partial_fit
-    if label_map is None:
-        all_classes = np.array([str(k).strip() for k in dict_3classes.keys()])
-    else:
-        all_classes = np.unique([str(v).strip() for v in label_map.values()])
-
-    # SGDClassifier with log_loss provides Logistic Regression incrementally
-    model = SGDClassifier(loss="log_loss", penalty="l2", alpha=1e-4)
-
-    # Training loop
-    for fname in tqdm(training_sets, desc=f"Training"):
-        df = load_and_clean_csv(fname, x_cols=X_columns)
-        if df.empty:
-            continue
-
-        # Standardize data, so that range of values is easy for the model to use
-        X = scaler.transform(df[X_columns].to_numpy(dtype=np.float32))
-
-        # Map the file to a label using the given label dictionary
-        y = df[y_column]
-        if label_map:
-            clean_map = {str(k).strip(): str(v).strip() for k, v in label_map.items()}
-            y = y.map(clean_map)
-
-        # Filter out any rare row where label couldn't be mapped
-        valid_mask = np.isin(y, all_classes)
-        if not valid_mask.all():
-            X = scaler.transform(df.loc[valid_mask, X_columns].to_numpy(dtype=np.float32))
-            y = y[valid_mask]
-        else:
-            X = scaler.transform(df[X_columns].to_numpy(dtype=np.float32))
-
-        # Partial fit retains past knowledge without wiping the model
-        if len(y) > 0:
-            model.partial_fit(X, y, classes=all_classes)
-
-        del df, X, y
-        gc.collect()
-
-    # --- Evaluation Loop (Streaming Confusion Matrix) ---
-    # Small fixed-size integer matrix (only a few KB)
-    total_cm = np.zeros((len(all_classes), len(all_classes)), dtype=np.int64)
-
-    for fname in tqdm(test_sets, desc=f"Evaluating"):
-        df = load_and_clean_csv(fname, x_cols=X_columns)
-        if df.empty:
-            continue
-
-        # Map the file to a label using the given label dictionary
-        y = df[y_column]
-        if label_map:
-            clean_map = {str(k).strip(): str(v).strip() for k, v in label_map.items()}
-            y = y.map(clean_map)
-
-        # Filter out any rare row where label couldn't be mapped
-        valid_mask = np.isin(y, all_classes)
-        if not valid_mask.all():
-            X = scaler.transform(df.loc[valid_mask, X_columns].to_numpy(dtype=np.float32))
-            y = y[valid_mask]
-        else:
-            X = scaler.transform(df[X_columns].to_numpy(dtype=np.float32))
-
-        if len(y) > 0:
-            y_pred_batch = model.predict(X)
-            # Accumulate batch counts into total confusion matrix
-            total_cm += confusion_matrix(y, y_pred_batch, labels=all_classes)
-
-        del df, X, y
-        gc.collect()
-
-    # Instant metrics calculation without memory allocations
-    acc, prec, rec, f1 = compute_metrics_from_cm(total_cm)
-
-    print(f"\n##### Results for {task_name} #####")
-    print(f"Accuracy:  {acc:.4f}")
-    print(f"Precision: {prec:.4f}")
-    print(f"Recall:    {rec:.4f}")
-    print(f"F1-Score:  {f1:.4f}")
-
-    del total_cm
-    gc.collect()
-
-# ==========================================
-# 6. Train Models Function (Incremental and Constant Memory)
+# 6. Train Model on Dataset (Incremental and Constant Memory)
 # ==========================================
 def train(task_name, label_map=None):
-    logger.log(logging.INFO,
-        f"\n==========================================" \
-        + f"\nTask: {task_name}" \
-        + f"\n=========================================="
-    )
+    logger.log(logging.INFO, f"Training model...")
 
     # Define all possible classes upfront for SGDClassifier partial_fit
     if label_map is None:
@@ -336,11 +245,10 @@ def train(task_name, label_map=None):
         all_classes = np.unique([str(v).strip() for v in label_map.values()])
 
     # SGDClassifier with log_loss provides Logistic Regression incrementally
-    model = SGDClassifier(loss="log_loss", penalty="l2", alpha=1e-4)
+    model = SGDClassifier(loss="log_loss")
 
     # Training loop
-    logger.log(logging.INFO, "Training...")
-    for fname in tqdm(training_sets, desc=f"Training {task_name}"):
+    for fname in tqdm(training_sets, desc=f"{task_name}"):
         df = load_and_clean_csv(fname, x_cols=X_columns)
         if df.empty:
             continue
@@ -371,6 +279,9 @@ def train(task_name, label_map=None):
 
     return model, all_classes
 
+# ==========================================
+# 7. Evaluate Model on Live Data (Incremental)
+# ==========================================
 def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=None, traffic_analyzer:TrafficAnalyzer=None):
     logger.log(logging.INFO, "Evaluating captured traffic...")
     threats = [] # Packet threat list
@@ -463,3 +374,60 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
     gc.collect()
     
     return threats, metadatas
+
+# ==========================================
+# 8. Evaluate Model on Dataset (Incremental and Constant Memory)
+# ==========================================
+def test(task_name, model, label_map=None):
+    logger.log(logging.INFO, "Testing model...")
+
+    # Define all possible classes upfront for SGDClassifier partial_fit
+    if label_map is None:
+        all_classes = np.array([str(k).strip() for k in dict_3classes.keys()])
+    else:
+        all_classes = np.unique([str(v).strip() for v in label_map.values()])
+
+    # --- Evaluation Loop (Streaming Confusion Matrix) ---
+    # Small fixed-size integer matrix (only a few KB)
+    total_cm = np.zeros((len(all_classes), len(all_classes)), dtype=np.int64)
+
+    for fname in tqdm(test_sets, desc=f"{task_name}"):
+        df = load_and_clean_csv(fname, x_cols=X_columns)
+        if df.empty:
+            continue
+
+        # Map the file to a label using the given label dictionary
+        y = df[y_column]
+        if label_map:
+            clean_map = {str(k).strip(): str(v).strip() for k, v in label_map.items()}
+            y = y.map(clean_map)
+
+        # Filter out any rare row where label couldn't be mapped
+        valid_mask = np.isin(y, all_classes)
+        if not valid_mask.all():
+            X = scaler.transform(df.loc[valid_mask, X_columns].to_numpy(dtype=np.float32))
+            y = y[valid_mask]
+        else:
+            X = scaler.transform(df[X_columns].to_numpy(dtype=np.float32))
+
+        if len(y) > 0:
+            y_pred_batch = model.predict(X)
+            # Accumulate batch counts into total confusion matrix
+            total_cm += confusion_matrix(y, y_pred_batch, labels=all_classes)
+
+        del df, X, y
+        gc.collect()
+
+    # Instant metrics calculation without memory allocations
+    acc, prec, rec, f1 = compute_metrics_from_cm(total_cm)
+
+    print(f"\n#####--------------------------------------------------#####")
+    print(f"##### Results for {task_name} #####")
+    print(f"#####--------------------------------------------------#####")
+    print(f"Accuracy:  {acc:.4f}")
+    print(f"Precision: {prec:.4f}")
+    print(f"Recall:    {rec:.4f}")
+    print(f"F1-Score:  {f1:.4f}\n\n")
+
+    del total_cm
+    gc.collect()

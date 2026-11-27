@@ -31,6 +31,7 @@ class PacketCapture:
         self.interface = interface # the network interface on which to run the packet capture
         self.packets = None # the pyshark handle
         self.thread = None # the thread to handle the packet capture
+        self.is_running = False
 
     # Initializes and starts the thread
     def start(self):
@@ -43,6 +44,7 @@ class PacketCapture:
         asyncio.set_event_loop(loop)
         self.packets = pyshark.LiveCapture(interface=self.interface, eventloop=loop, output_file="captured.pcap")
         self.packets.sniff() # capture all packets on the interface
+        self.is_running = True
 
     # Stops the packet capture and the thread
     def stop(self):
@@ -50,6 +52,7 @@ class PacketCapture:
             self.packets.close() # close the packet capture before joining
         if self.thread:
             self.thread.join(timeout=2) # wait for the thread to join
+        self.is_running = False
 
 
 """
@@ -100,7 +103,7 @@ class IntrusionDetectionSystem:
         self.traffic_analyzer = TrafficAnalyzer()
 
     # Starts the IDS on the given interface or an offline file
-    def start(self, live=True):
+    def start(self, live=True, test=True):
         if live:
             print(f"Starting IDS on interface {self.interface}")
             self.packet_capture.start() #start the packet capture
@@ -113,24 +116,27 @@ class IntrusionDetectionSystem:
         while True:
             try:
                 # Run the ML model on the packets captured so far
-                threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats)
-                for threat, metadata in zip(threats, metadatas):
-                    self.alert_system.generate_alert(threat, metadata) # generate an alert for each threat
+                # threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats)
+                # for threat, metadata in zip(threats, metadatas):
+                #     self.alert_system.generate_alert(threat, metadata) # generate an alert for each threat
                 time.sleep(3)
             except KeyboardInterrupt:
                 print("Stopping IDS...")
-                self.packet_capture.stop() # stop the packet capture
-                self.detection_engine.train_and_evaluate("Logistic Regression")
+                if self.packet_capture.is_running:
+                    self.packet_capture.stop() # stop the packet capture
+                if test:
+                    self.detection_engine.test_on_dataset()
                 break
 
 
-if __name__ == "__main__":        
+if __name__ == "__main__":
     arg_parser = argparse.ArgumentParser("IDS System")
     arg_parser.add_argument("-o", "--offline", action="store_true", help="Run model against .pcap file instead of live capture")
     arg_parser.add_argument("-i", "--interface", help="Run model on a specified network interface")
+    arg_parser.add_argument("-t", "--test", action="store_true", help="Test model against dataset after running")
     args = arg_parser.parse_args()
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     ids = IntrusionDetectionSystem(args.interface)
-    ids.start(live=(not args.offline))
+    ids.start(live=(not args.offline), test=args.test)
