@@ -8,25 +8,49 @@ testing we perform in our project.
 -- Calista Brigham
 """
 
+import asyncio
 import gc
 import random
+import json
+import logging
 import os
 import numpy as np
 import pandas as pd
+import pyshark
 from sklearn.linear_model import SGDClassifier
 from sklearn.metrics import confusion_matrix
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from pathlib import Path
-
+from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
+from trafficanalyzer import TrafficAnalyzer
 
 # ==========================================
 # 1. Configuration & Column Setup
 # ==========================================
-# Change this path to where your CSV files are located
-DATASET_DIRECTORY = "CSV/"
+logger = logging.Logger("SGDClassifier")
+CONFIG_FILE = "ids.config"
+with open(CONFIG_FILE) as f:
+    config = dict(json.loads(f.read()))
+    # Where your CSV files are located
+    DATASET_DIRECTORY = config.get("DATASET_DIRECTORY", "dataset/CSV/")
+    # Where your pcap is located
+    CAPTURED_DATA = config.get("CAPTURED_DATA", "captured.pcap")
+    # Adjusts the size of the packet window
+    WINDOW_SIZE = int(config.get("WINDOW_SIZE", 100))
+    logger.log(logging.DEBUG, 
+               """
+               ===Loaded settings===\n
+               Dataset directory: %s\n
+               Capture file: %s\n
+               Packet window size: %d
+               """,
+               DATASET_DIRECTORY,
+               CAPTURED_DATA,
+               WINDOW_SIZE
+    )
 
-# Modified by Calista to remove columns not found in actual CSV files
+
 X_columns = [
     "Header_Length",
     "Protocol Type",
@@ -154,15 +178,16 @@ random.shuffle(csv_files)
 split_idx = int(len(csv_files) * 0.8)
 training_sets = csv_files[:split_idx]
 test_sets = csv_files[split_idx:]
-print(
-    f"Found {len(csv_files)} files. Train: {len(training_sets)}, Test:"
+logger.log(
+    logging.INFO,
+    f"Found {len(csv_files)} files. Train: {len(training_sets)}, Test:\n" + \
     f" {len(test_sets)}"
 )
 
 # ==========================================
 # 4. Fit StandardScaler (Incremental)
 # ==========================================
-print("\n--- Fitting Scaler (using partial_fit) ---")
+logger.log(logging.INFO, "\n--- Fitting Scaler (using partial_fit) ---")
 scaler = StandardScaler()
 for fname in tqdm(training_sets, desc="Scaling"):
     chunk = load_and_clean_csv(fname, x_cols=X_columns)
@@ -208,12 +233,10 @@ def compute_metrics_from_cm(cm):
     return acc, macro_prec, macro_rec, macro_f1
 
 # ==========================================
-# 6. Train Models Function (Incremental and Constant Memory)
+# 6. Train Model on Dataset (Incremental and Constant Memory)
 # ==========================================
-def train_and_evaluate(task_name, label_map=None):
-    print(f"\n==========================================")
-    print(f" Task: {task_name}")
-    print(f"==========================================")
+def train(task_name, label_map=None):
+    logger.log(logging.INFO, f"Training model...")
 
     # Define all possible classes upfront for SGDClassifier partial_fit
     if label_map is None:
@@ -222,11 +245,10 @@ def train_and_evaluate(task_name, label_map=None):
         all_classes = np.unique([str(v).strip() for v in label_map.values()])
 
     # SGDClassifier with log_loss provides Logistic Regression incrementally
-    model = SGDClassifier(loss="log_loss", penalty="l2", alpha=1e-4)
+    model = SGDClassifier(loss="log_loss")
 
     # Training loop
-    print("Training...")
-    for fname in tqdm(training_sets, desc=f"Training {task_name}"):
+    for fname in tqdm(training_sets, desc=f"{task_name}"):
         df = load_and_clean_csv(fname, x_cols=X_columns)
         if df.empty:
             continue
@@ -255,12 +277,121 @@ def train_and_evaluate(task_name, label_map=None):
         del df, X, y
         gc.collect()
 
+    return model, all_classes
+
+# ==========================================
+# 7. Evaluate Model on Live Data (Incremental)
+# ==========================================
+def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=None, traffic_analyzer:TrafficAnalyzer=None):
+    logger.log(logging.INFO, "Evaluating captured traffic...")
+    threats = [] # Packet threat list
+    metadatas = [] # Per-packet metadata list
+
+    # The IDS model reads captured data from .pcap files, so I
+    #  used scapy to read it instead of using the CSV load function.
+    #  Changed from pyshark due to issues running in async loop.
+    try:
+        capture = rdpcap(CAPTURED_DATA)
+    except Scapy_Exception as e:
+        if "No data could be read!" in str(e):
+            return threats, metadata
+        else:
+            logger.error(e)
+            raise
+    count = 0
+
+    for i in range(0, len(capture), WINDOW_SIZE):
+        window = capture[i:i+WINDOW_SIZE]
+
+        try:
+            count += len(window) # May be less than WINDOW_SIZE at end of array
+            
+            si = 0
+            sample = window[si]
+            sampled = False
+            while not sampled and si < len(window):
+                if IP not in sample:
+                    si += 1
+                else:
+                    sampled = True
+            # No IP packets to sample
+            if not sampled:
+                continue
+
+            src_ip = sample[IP].src
+            dst_ip = sample[IP].dst
+            src_port = "N/A"
+            dst_port = "N/A"
+            if TCP in sample:
+                src_port = sample[IP].sport
+                dst_port = sample[IP].dport
+            elif UDP in sample:
+                src_port = sample[UDP].sport
+                dst_port = sample[UDP].dport
+
+            if traffic_analyzer:
+                feature_dict = traffic_analyzer.extract_features_from_window(window)
+            else:
+                feature_dict = {col: 0 for col in X_columns}
+
+            raw_vector = np.array(
+                [[feature_dict.get(col, 0.0) for col in X_columns]], 
+                dtype=np.float32
+            )
+
+            X = scaler.transform(raw_vector)
+
+            prediction = model.predict(X)[0]
+            probabilities = model.predict_proba(X)[0]
+            classes = model.classes_
+
+            if prediction == "Attack":
+                class_idx = np.where(classes == "Attack")[0][0]
+                confidence = probabilities[class_idx]
+
+                threat = {
+                    "type": "anomaly",
+                    "confidence": confidence,
+                }
+
+                metadata = {
+                    "source_ip": src_ip,
+                    "destination_ip": dst_ip,
+                    "source_port": src_port,
+                    "destination_port": dst_port
+                }
+
+                threats.append(threat)
+                metadatas.append(metadata)
+
+        except AttributeError as e:
+            logger.log(logging.INFO, f"Issue reading packet data: {e}")
+
+    logger.log(logging.INFO, f"Analyzed {count} packets.\n {len(threats)} threats:\n")
+    for i,t,m in zip(range(len(threats)), threats, metadatas): 
+        if t.get("type") == "anomaly":
+            logger.log(logging.INFO, f"{i:04d}) Confidence: {t["confidence"]} | {m["source_ip"]}:{m["source_port"]} -> {m["destination_ip"]}:{m["destination_port"]}")
+    gc.collect()
+    
+    return threats, metadatas
+
+# ==========================================
+# 8. Evaluate Model on Dataset (Incremental and Constant Memory)
+# ==========================================
+def test(task_name, model, label_map=None):
+    logger.log(logging.INFO, "Testing model...")
+
+    # Define all possible classes upfront for SGDClassifier partial_fit
+    if label_map is None:
+        all_classes = np.array([str(k).strip() for k in dict_3classes.keys()])
+    else:
+        all_classes = np.unique([str(v).strip() for v in label_map.values()])
+
     # --- Evaluation Loop (Streaming Confusion Matrix) ---
-    print("Evaluating...")
     # Small fixed-size integer matrix (only a few KB)
     total_cm = np.zeros((len(all_classes), len(all_classes)), dtype=np.int64)
 
-    for fname in tqdm(test_sets, desc=f"Testing {task_name}"):
+    for fname in tqdm(test_sets, desc=f"{task_name}"):
         df = load_and_clean_csv(fname, x_cols=X_columns)
         if df.empty:
             continue
@@ -290,22 +421,13 @@ def train_and_evaluate(task_name, label_map=None):
     # Instant metrics calculation without memory allocations
     acc, prec, rec, f1 = compute_metrics_from_cm(total_cm)
 
-    print(f"\n##### Results for {task_name} #####")
+    print(f"\n#####--------------------------------------------------#####")
+    print(f"##### Results for {task_name} #####")
+    print(f"#####--------------------------------------------------#####")
     print(f"Accuracy:  {acc:.4f}")
     print(f"Precision: {prec:.4f}")
     print(f"Recall:    {rec:.4f}")
-    print(f"F1-Score:  {f1:.4f}")
+    print(f"F1-Score:  {f1:.4f}\n\n")
 
     del total_cm
     gc.collect()
-
-
-# Run for:
-# 1. 17 classes (default labels: 16 attack types + 1 benign)
-train_and_evaluate("17 Classes (Multiclass)", label_map=None)
-
-# 2. 3 classes (2 attack types + 1 benign)
-train_and_evaluate("3 Classes (Grouped)", label_map=dict_3classes)
-
-# 3. 2 classes (attack vs. benign)
-train_and_evaluate("2 Classes (Binary)", label_map=dict_2classes)
