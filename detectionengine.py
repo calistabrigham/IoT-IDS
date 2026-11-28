@@ -1,15 +1,15 @@
+from trafficanalyzer import TrafficAnalyzer
+from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
 from sklearn.linear_model import LogisticRegression
 import numpy as np
 import SGDClassifier
-from trafficanalyzer import TrafficAnalyzer
-from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
-
-WINDOW_SIZE = 100
 
 class DetectionEngine:
+    WINDOW_SIZE = 100
     syn_flag_key = 'syn_flag_number'
 
-    def __init__(self):
+    def __init__(self, window_size=100):
+        self.WINDOW_SIZE = window_size
         self.signature_rules = self.load_signature_rules()
         self.model, self.all_classes = SGDClassifier.train("Logistic Regression Training", SGDClassifier.dict_2classes)
 
@@ -56,7 +56,7 @@ class DetectionEngine:
     Analyzes current network conditions (signature-based) and then
     uses ML algorithm to perform per-packet analysis with LR.
     """
-    def run_model(self, traffic_analyzer: TrafficAnalyzer, packet_stats: dict):
+    def run_model(self, traffic_analyzer: TrafficAnalyzer, packet_stats: dict, disable_sig=False):
         threats = []
         metadata = []
         try:
@@ -64,11 +64,18 @@ class DetectionEngine:
             capture = rdpcap(SGDClassifier.CAPTURED_DATA)
 
             features = {}
+
+            """
+            Performs anomaly detection based on the signature rules predefined.
+            Has no interaction with the ML-based detection, but is part of the
+            IDS model.
+            """
             #TODO: Move window size to .config file (used in multiple places)
             #TODO: Skip when window size would be too small to analyze? Say <50%?
-            for i in range(0, len(capture), WINDOW_SIZE):
-                window = capture[i:i+WINDOW_SIZE]
-                features = traffic_analyzer.analyze_packet(window)
+            print(f"Performing signature detection...")
+            for i in range(0, len(capture) if not disable_sig else 0, self.WINDOW_SIZE):
+                window = capture[i:i+self.WINDOW_SIZE]
+                features = traffic_analyzer.extract_features_from_window(window)
                 if features:
                     sig_threats = self.detect_threats(features)
                     if sig_threats:
@@ -77,12 +84,18 @@ class DetectionEngine:
                         for threat in sig_threats:
                             threats.append(threat)
                             metadata.append({
+                                "detection_source": "signature",
                                 "source_ip": sample[IP].src if IP in sample else "N/A",
                                 "destination_ip": sample[IP].dst if IP in sample else "N/A",
-                                "source_port": sample[IP].sport if IP in sample else (sample[UDP].sport if UDP in sample else "N/A"),
-                                "destination_port": sample[IP].dport if IP in sample else (sample[UDP].dport if UDP in sample else "N/A"),
+                                "source_port": sample[TCP].sport if TCP in sample else (sample[UDP].sport if UDP in sample else "N/A"),
+                                "destination_port": sample[TCP].dport if TCP in sample else (sample[UDP].dport if UDP in sample else "N/A"),
                             })
 
+            """
+            Performs anomaly detection using the trained ML model. Has
+            no interaction with the signature-based detection.
+            """
+            print(f"Performing model detection...")
             lr_threats, lr_meta = SGDClassifier.evaluate(
                 self.model, self.all_classes,
                 "Logistic Regression Evaluation",
@@ -97,10 +110,9 @@ class DetectionEngine:
             if "No data could be read!" in str(e):
                 return threats, metadata
             else:
-                raise
-        except:
+                raise # If it's an unexpected scapy error, raise it
+        except Exception as e:
+            print(f"An unexpected error has occured: {e}")
             raise
-        #except Exception as e:
-        #    print(f"An unexpected error has occured: {e}")
-        
+
         return threats, metadata
