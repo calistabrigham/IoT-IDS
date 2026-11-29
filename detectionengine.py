@@ -3,6 +3,8 @@ from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
 from sklearn.linear_model import LogisticRegression
 import numpy as np
 import SGDClassifier
+import LayaClassifier
+import laya
 
 class DetectionEngine:
     WINDOW_SIZE = 100
@@ -11,7 +13,7 @@ class DetectionEngine:
     def __init__(self, window_size=100):
         self.WINDOW_SIZE = window_size
         self.signature_rules = self.load_signature_rules()
-        self.model, self.all_classes = SGDClassifier.train("Logistic Regression Training", SGDClassifier.dict_2classes)
+        self.model = laya.load("convaiinnovations/laya") #TODO: Parameterize
 
     def load_signature_rules(self):
         return {
@@ -62,7 +64,7 @@ class DetectionEngine:
         try:
 
             capture = rdpcap(SGDClassifier.CAPTURED_DATA)
-
+            
             features = {}
 
             """
@@ -96,15 +98,10 @@ class DetectionEngine:
             no interaction with the signature-based detection.
             """
             print(f"Performing model detection...")
-            lr_threats, lr_meta = SGDClassifier.evaluate(
-                self.model, self.all_classes,
-                "Logistic Regression Evaluation",
-                SGDClassifier.dict_2classes,
-                packet_stats,
-                traffic_analyzer
-            )
-            threats += lr_threats
-            metadata += lr_meta
+            laya_threats, laya_meta = LayaClassifier.evaluate(self.model, traffic_analyzer)
+            
+            threats += laya_threats
+            metadata += laya_meta
 
         except Scapy_Exception as e:
             if "No data could be read!" in str(e):
