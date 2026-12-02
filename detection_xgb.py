@@ -1,40 +1,42 @@
 from sklearn.linear_model import LogisticRegression
 import numpy as np
-import LR
+import XGB
 from trafficanalyzer import TrafficAnalyzer
 from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
 
 WINDOW_SIZE = 100
 
-class DetectionEngine:
+class XGBDetectionEngine:
     syn_flag_key = 'syn_flag_number'
 
     def __init__(self):
         self.signature_rules = self.load_signature_rules()
-        self.X_train, self.y_train, self.X_test, self.y_test = LR.load_and_split_data()
-        self.scaler = LR.fit_scaler(X_train=self.X_train)
-        
-        self.model_binary = LR.train(
-            task_name="LR Model - Binary",
+        self.X_train, self.y_train, self.X_test, self.y_test = XGB.load_and_split_data()
+        self.scaler = XGB.fit_scaler(X_train=self.X_train)
+
+        self.XGB_model_binary = XGB.train(
+            task_name="XGB Model - Binary",
             X_train=self.X_train,
             y_train=self.y_train,
             scaler=self.scaler,
-            label_map=LR.dict_2classes
+            label_map=XGB.dict_2classes
         )
-        
-        self.model_grouped = LR.train(
-            task_name="LR Model - Grouped",
+
+        self.XGB_model_grouped = XGB.train(
+            task_name="XGB Model - Grouped",
             X_train=self.X_train,
             y_train=self.y_train,
             scaler=self.scaler,
-            label_map=LR.dict_3classes
+            label_map=XGB.dict_3classes,
+            params={"tree_method": "hist", "objective": "multi:softmax"}
         )
-        
-        self.model_multiclass = LR.train(
-            task_name="LR Model - Multiclass",
+
+        self.XGB_model_multiclass = XGB.train(
+            task_name="XGB Model - Multiclass",
             X_train=self.X_train,
-            y_train=self.y_train,
-            scaler=self.scaler
+            y_train=self.y_train, 
+            scaler=self.scaler,
+            params={"tree_method": "hist", "objective": "multi:softmax"}
         )
 
     def load_signature_rules(self):
@@ -78,7 +80,7 @@ class DetectionEngine:
 
     """
     Analyzes current network conditions (signature-based) and then
-    uses ML algorithm to perform per-packet analysis with LR.
+    uses ML algorithm to perform per-packet analysis with XGB.
     """
     # def run_model(self, traffic_analyzer: TrafficAnalyzer, packet_stats: dict):
     #     threats = []
@@ -131,30 +133,30 @@ class DetectionEngine:
 
     def test_on_dataset(self):
         # Test binary classification (Benign vs. Attack)
-        LR.test(
-            task_name="LR Model - Binary",
-            model=self.model_binary,
+        XGB.test(
+            task_name="XGB Model - Binary",
+            model=self.XGB_model_binary,
             X_test=self.X_test,
             y_test=self.y_test,
             scaler=self.scaler,
-            label_map=LR.dict_2classes
+            label_map=XGB.dict_2classes
         )
 
         # Test grouped classification (Benign vs. DoS vs. DDoS)
-        LR.test(
-            task_name="LR Model - Grouped",
-            model=self.model_grouped,
+        XGB.test(
+            task_name="XGB Model - Grouped",
+            model=self.XGB_model_grouped,
             X_test=self.X_test,
             y_test=self.y_test,
             scaler=self.scaler,
-            label_map=LR.dict_3classes
+            label_map=XGB.dict_3classes
         )
 
         # Test multiclass classification (Benign vs. specific attack types)
-        LR.test(
-            task_name="LR Model - Multiclass",
-            model=self.model_multiclass,
+        XGB.test(
+            task_name="XGB Model - Multiclass",
+            model=self.XGB_model_multiclass,
             X_test=self.X_test,
-            y_test=self.y_test,
+            y_test=self.y_test, 
             scaler=self.scaler
         )

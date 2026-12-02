@@ -18,7 +18,8 @@ import json
 import queue
 import time
 from datetime import datetime
-import detectionengine # to be implemented with logistic-regression, XGBoost, and Laya models
+import detection_lr
+import detection_xgb
 from trafficanalyzer import TrafficAnalyzer
 
 CONFIG_FILE = "ids.config"
@@ -98,7 +99,7 @@ class IntrusionDetectionSystem:
     def __init__(self, interface="eth0"):
         self.interface = interface # the network interface to monitor
         self.packet_capture = PacketCapture(interface=self.interface) # a packet-capture instance
-        self.detection_engine = detectionengine.DetectionEngine() # a detection-engine instance
+        self.detection_xgb = detection_xgb.XGBDetectionEngine() # a detection-engine instance
         self.alert_system = AlertSystem() # an alert-system instance
         self.traffic_analyzer = TrafficAnalyzer()
 
@@ -125,7 +126,7 @@ class IntrusionDetectionSystem:
                 if self.packet_capture.is_running:
                     self.packet_capture.stop() # stop the packet capture
                 if test:
-                    self.detection_engine.test_on_dataset()
+                    self.detection_xgb.test_on_dataset()
                 break
 
 
