@@ -14,7 +14,6 @@ class XGBDetectionEngine:
         self.X_train, self.y_train, self.X_test, self.y_test = XGB.load_and_split_data()
         self.scaler = XGB.fit_scaler(X_train=self.X_train)
 
-        # Test binary classification (Benign vs. Attack)
         self.XGB_model_binary = XGB.train(
             task_name="XGB Model - Binary",
             X_train=self.X_train,
@@ -23,7 +22,6 @@ class XGBDetectionEngine:
             label_map=XGB.dict_2classes
         )
 
-        # Test grouped classification (Benign vs. DoS vs. DDoS)
         self.XGB_model_grouped = XGB.train(
             task_name="XGB Model - Grouped",
             X_train=self.X_train,
@@ -33,7 +31,6 @@ class XGBDetectionEngine:
             params={"tree_method": "hist", "objective": "multi:softmax"}
         )
 
-        # Test multiclass classification (Benign vs. specific attack types)
         self.XGB_model_multiclass = XGB.train(
             task_name="XGB Model - Multiclass",
             X_train=self.X_train,

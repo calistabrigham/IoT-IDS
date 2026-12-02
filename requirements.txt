@@ -3,4 +3,5 @@ pyshark
 scapy
 pandas
 tqdm
+xgboost
 laya
