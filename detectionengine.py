@@ -98,10 +98,11 @@ class DetectionEngine:
             no interaction with the signature-based detection.
             """
             print(f"Performing model detection...")
-            laya_threats, laya_meta = LayaClassifier.evaluate(self.model, traffic_analyzer)
-            
-            threats += laya_threats
-            metadata += laya_meta
+            #laya_threats, laya_meta = LayaClassifier.evaluate(self.model, traffic_analyzer)
+            LayaClassifier.evaluate_test_data(self.model)
+
+            #threats += laya_threats
+            #metadata += laya_meta
 
         except Scapy_Exception as e:
             if "No data could be read!" in str(e):

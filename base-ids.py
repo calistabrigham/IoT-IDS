@@ -114,14 +114,15 @@ class IntrusionDetectionSystem:
                 # Run the ML model on the packets captured so far
                 threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats, disable_sig=skip_signature)
 
-                if len(threats) == 0:
-                    print("No threats found!")
+                if len(threats) == 0: pass
+                    #print("No threats found!")
 
                 # generate an alert for each threat
                 for threat, metadata in zip(threats, metadatas):
                     self.alert_system.generate_alert(threat, metadata)
 
                 time.sleep(3)
+                break
             except KeyboardInterrupt:
                 print("Stopping IDS...")
                 self.packet_capture.stop()

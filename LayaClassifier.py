@@ -18,6 +18,7 @@ from trafficanalyzer import TrafficAnalyzer
 from decimal import Decimal
 from scapy.utils import EDecimal
 import laya
+import argparse
 
 # ==========================================
 # 1. Configuration & Column Setup
@@ -123,44 +124,84 @@ questions = {
     "attack_type": {
         "type": "choice",
         "instructions": "What type of attack is occurring? \
-            If none, then choose 'Beneign'",
+            If none, then choose 'Benign'",
 
         # Can be modified depending on classification type
-        # (i.e. 2dict can make this 'Attack' & 'Beneign')
+        # (i.e. 2dict can make this 'Attack' & 'Benign')
         "criteria": {
             "DoS": "A denial of service attack",
             "DDoS": "A distributed denial of service attack",
-            "Beneign": "No attack is occurring"
+            "Benign": "No attack is occurring"
         }
     }
 }
 
-# Columns that are aggegated as mode values instead
-#  of averages
-MODE_COLUMNS = {
-    "Protocol Type",
-    "fin_flag_number",
-    "syn_flag_number",
-    "rst_flag_number",
-    "psh_flag_number",
-    "ack_flag_number",
-    "ece_flag_number",
-    "cwr_flag_number",
-    "HTTP",
-    "HTTPS",
-    "DNS",
-    "Telnet",
-    "SMTP",
-    "SSH",
-    "IRC",
-    "TCP",
-    "UDP",
-    "DHCP",
-    "ARP",
-    "ICMP",
-    "IPv",
-    "LLC",
+# Protocol Type contains integer category codes; the other selected columns
+#  are numeric flow measurements or proportions.
+CATEGORICAL_COLUMNS = {"Protocol Type"}
+
+# The Laya model needs to have context of what these fields mean beyond the
+#  name; feature names are not intuitive, so further detail is needed
+FEATURE_DESCRIPTIONS = {
+    "Header_Length": "Packet header length.",
+    "Protocol Type": "Network protocol category encoded as an integer, such as IP, UDP, TCP, IGMP, ICMP, or Unknown.",
+    "Rate": "Rate of packet transmission in a flow.",
+    "fin_flag_number": "FIN flag value.",
+    "syn_flag_number": "SYN flag value.",
+    "rst_flag_number": "RST flag value.",
+    "psh_flag_number": "PSH flag value.",
+    "ack_flag_number": "ACK flag value.",
+    "ece_flag_number": "ECE flag value.",
+    "cwr_flag_number": "CWR flag value.",
+    "ack_count": "Number of packets with the ACK flag set in the same flow.",
+    "syn_count": "Number of packets with the SYN flag set in the same flow.",
+    "fin_count": "Number of packets with the FIN flag set in the same flow.",
+    "rst_count": "Number of packets with the RST flag set in the same flow.",
+    "HTTP": "Indicates whether the application-layer protocol is HTTP.",
+    "HTTPS": "Indicates whether the application-layer protocol is HTTPS.",
+    "DNS": "Indicates whether the application-layer protocol is DNS.",
+    "Telnet": "Indicates whether the application-layer protocol is Telnet.",
+    "SMTP": "Indicates whether the application-layer protocol is SMTP.",
+    "SSH": "Indicates whether the application-layer protocol is SSH.",
+    "IRC": "Indicates whether the application-layer protocol is IRC.",
+    "TCP": "Indicates whether the transport-layer protocol is TCP.",
+    "UDP": "Indicates whether the transport-layer protocol is UDP.",
+    "DHCP": "Indicates whether the application-layer protocol is DHCP.",
+    "ARP": "Indicates whether the link-layer protocol is ARP.",
+    "ICMP": "Indicates whether the network-layer protocol is ICMP.",
+    "IPv": "Indicates whether the network-layer protocol is IP.",
+    "LLC": "Indicates whether the link-layer protocol is LLC.",
+    "Tot sum": "Sum of packet lengths in the flow.",
+    "Min": "Minimum packet length in the flow.",
+    "Max": "Maximum packet length in the flow.",
+    "AVG": "Mean packet length in the flow.",
+    "Std": "Standard deviation of packet lengths in the flow.",
+    "Tot size": "Packet length.",
+    "IAT": "Time difference from the previous packet.",
+    "Number": "Number of packets in the flow.",
+    "Variance": "Variance of packet lengths in the flow.",
 }
+
+# Summarizes a feature according to a best-fit statistic (i.e., average or mode)
+FEATURE_SUMMARY_TYPES = {
+    column: (
+        "mode (most common category code) across training rows"
+        if column in CATEGORICAL_COLUMNS
+        else "arithmetic mean across training rows"
+    )
+    for column in X_columns
+}
+
+# Complete context of a feature
+FEATURE_DEFINITIONS = {
+    column: {
+        "description": FEATURE_DESCRIPTIONS[column],
+        "training_summary_type": FEATURE_SUMMARY_TYPES[column],
+    }
+    for column in X_columns
+}
+
+PROFILE_CACHE_FILE = "laya_profile.json"
 
 # ==========================================
 # 2. Memory-Optimized Data Cleaner
@@ -199,210 +240,254 @@ def load_and_clean_csv(file_path, x_cols):
     return df
 
 # ==========================================
-# 3. File Discovery & Shuffled Train/Test Split
+# 3. Stream chunks for a bounded, benign-vs.-attack-balanced training sample
 # ==========================================
-if not os.path.exists(DATASET_DIRECTORY):
-    raise FileNotFoundError(
-        f"Dataset directory '{DATASET_DIRECTORY}' does not exist. Please update"
-        " DATASET_DIRECTORY."
-    )
+CHUNK_ROWS = 25_000
+MAX_ROWS_PER_CLASS = 1_000
+TEST_FRACTION = 0.2
+RANDOM_SEED = 4
+TRAINING_PRIORITY_COLUMN = "_sampling_priority"
 
-# Use recursive search to find all CSV files
-# Added by Calista
-csv_files = list(Path(DATASET_DIRECTORY).rglob("*.csv"))
-if not csv_files:
-    raise ValueError(f"No CSV files found in '{DATASET_DIRECTORY}'.")
-
-# Shuffle before splitting so both train and test get a representative mix of classes
-random.seed(42)
-random.shuffle(csv_files)
-
-# Split dataset into training data (first 80%) and testing data (last 20%)
-split_idx = int(len(csv_files) * 0.8)
-training_sets = csv_files[:split_idx]
-test_sets = csv_files[split_idx:]
-logger.log(
-    logging.INFO,
-    f"Found {len(csv_files)} files. Train: {len(training_sets)}, Test:\n" + \
-    f" {len(test_sets)}"
-)
+training_set = None
+testing_set = None
+training_profile = None
 
 """
-Summarize labeled training CSVs into a compact, JSON-friendly profile.
-For features that are numeric, an average is taken. Otherwise, a mode
-is used to summarize #TODO: Fine tune the data summary type? Make sure
-that it makes sense to do these.
+Retrieves data from CSV dataset and shuffles the samples from the
+malicious and benign files.
 
-AI Usage Note: Copilot was used to assist in the writing of this function,
-which was human-reviewed and edited before full implementation.
+AI Disclosure: Generative AI was used to refactor the original code
+so that the dataset would only be parsed in chunks. Original efforts
+to create this function are human--GenAI merely optimized it. All GenAI
+modifications have been manually reviewed and edited before being finalized.
 """
-def train_laya_profile(training_files=training_sets)->dict:
-    totals = {}
+def load_and_split_data():
+    if not os.path.exists(DATASET_DIRECTORY):
+        raise FileNotFoundError(
+            f"Dataset directory '{DATASET_DIRECTORY}' does not exist. Please update"
+            " DATASET_DIRECTORY."
+        )
 
-    for file_path in training_files:
+    csv_files = sorted(Path(DATASET_DIRECTORY).rglob("*.csv"))
+    if not csv_files:
+        raise ValueError(f"No CSV files found in '{DATASET_DIRECTORY}'.")
+
+    # The reservoir table for each grouped label retains at most
+    #  MAX_ROWS_PER_CLASS rows, regardless of the total dataset size.
+    expected_classes = list(dict.fromkeys(dict_3classes.values()))
+
+    # Dataset samples kept in memory
+    reservoirs = {label: pd.DataFrame() for label in expected_classes}
+    
+    rng = np.random.default_rng(RANDOM_SEED)
+    dtype = {column: np.float32 for column in X_columns}
+
+    # Determine file's class, then parse in chunks.
+    for file_path in tqdm(csv_files, desc="Sampling dataset in chunks"):
         source_label = extract_label_from_filename(
             file_path, valid_classes=dict_3classes.keys()
         )
-        attack_type = dict_3classes[source_label]
-        df = load_and_clean_csv(file_path, X_columns)
+        # Combine individual attack types into the three prediction categories.
+        class_label = dict_3classes[source_label]
 
-        if df.empty:
-            continue
+        for chunk in pd.read_csv(
+            file_path,
+            usecols=X_columns,
+            dtype=dtype,
+            chunksize=CHUNK_ROWS,
+        ):
+            # Remove invalid feature rows before considering them for sampling.
+            chunk = chunk.replace([np.inf, -np.inf], np.nan).dropna(subset=X_columns)
+            if chunk.empty:
+                continue
 
-        class_totals = totals.setdefault(
-            attack_type,
-            {
-                column: {"sum": 0.0, "count": 0, "mode_counts": Counter()}
-                for column in X_columns
-            },
+            # Preserve the source label for later conversion to Benign/DoS/DDoS.
+            chunk[y_column] = source_label
+
+            # Assign random priorities so retaining the highest priorities gives
+            #  each row seen so far an equal chance of entering this class sample.
+            chunk[TRAINING_PRIORITY_COLUMN] = rng.random(len(chunk))
+
+            # Only the existing reservoir and current chunk coexist here.
+            candidates = pd.concat(
+                [reservoirs[class_label], chunk], ignore_index=True
+            )
+
+            # Keep the reservoir bounded as more chunks are processed.
+            if len(candidates) > MAX_ROWS_PER_CLASS:
+                candidates = candidates.nlargest(
+                    MAX_ROWS_PER_CLASS, TRAINING_PRIORITY_COLUMN
+                )
+            reservoirs[class_label] = candidates.reset_index(drop=True)
+
+    # Downsample each class to the smallest available reservoir so classes are
+    #  balanced. The cap above bounds the maximum number of retained rows.
+    balanced_rows = min(len(reservoirs[label]) for label in expected_classes)
+    if balanced_rows < 2:
+        raise ValueError(
+            "Need at least two valid sampled rows for every class to create "
+            "non-empty training and test sets."
         )
 
-        # Collect stats for each feature
+    training_frames = []
+    testing_frames = []
+    for class_label in expected_classes:
+        # Remove the internal sampling priority and select the same row count
+        # from every class before making a per-class train/test split.
+        class_sample = reservoirs[class_label].drop(
+            columns=TRAINING_PRIORITY_COLUMN
+        ).sample(
+            n=balanced_rows,
+            random_state=RANDOM_SEED,
+        ).reset_index(drop=True)
+
+        split_index = int(balanced_rows * (1 - TEST_FRACTION))
+        training_frames.append(class_sample.iloc[:split_index])
+        testing_frames.append(class_sample.iloc[split_index:])
+
+    # Combine the per-class splits and shuffle so rows are not grouped by label.
+    training_data = pd.concat(training_frames, ignore_index=True).sample(
+        frac=1, random_state=RANDOM_SEED
+    ).reset_index(drop=True)
+    testing_data = pd.concat(testing_frames, ignore_index=True).sample(
+        frac=1, random_state=RANDOM_SEED
+    ).reset_index(drop=True)
+
+    # Log the final class counts as a quick check that both splits contain
+    # balanced examples from each configured category.
+    logger.info(
+        "Sampled rows by class — training: %s; testing: %s",
+        training_data[y_column].map(dict_3classes).value_counts().to_dict(),
+        testing_data[y_column].map(dict_3classes).value_counts().to_dict(),
+    )
+    return training_data, testing_data
+
+# ==========================================
+# 4. Build the Laya training profile from the sampled training rows
+# ==========================================
+#TODO: Parameterize classification
+def train_laya_profile(training_data)->dict:
+    if os.path.exists(PROFILE_CACHE_FILE):
+        with open(PROFILE_CACHE_FILE, "r") as f:
+            cached_data = json.load(f)
+        if cached_data.get("seed") == RANDOM_SEED:
+            return cached_data["profile"]
+
+    profile = {}
+    grouped_labels = training_data[y_column].map(dict_3classes)
+
+    """try:
+        with open("laya_profile.json", "r") as f:
+            profile = dict(json.loads(f.read()))
+            return profile
+    except Exception as e:
+        logger.warning(f"Unable to load profile from file: {e}")"""
+
+    for class_label in grouped_labels.dropna().unique():
+        class_rows = training_data.loc[grouped_labels == class_label, X_columns]
+        profile[class_label] = {}
+
         for column in X_columns:
-            values = df[column].dropna()
+            values = class_rows[column].dropna()
             if values.empty:
                 continue
-
-            stats = class_totals[column]
-            stats["sum"] += float(values.sum())
-            stats["count"] += len(values)
-
-            if column in MODE_COLUMNS:
-                stats["mode_counts"].update(values.to_numpy())
-
-    profile = {} # The data profile for the training data
-    for attack_type, columns in totals.items():
-        profile[attack_type] = {}
-
-        for column, stats in columns.items():
-            if stats["count"] == 0:
-                continue
-
-            metrics = {
-                "mean": round(stats["sum"] / stats["count"], 3)
-            }
-
-            if stats["mode_counts"]:
-                mode = float(stats["mode_counts"].most_common(1)[0][0])
-                metrics["mode"] = int(mode) if mode.is_integer() else round(mode, 3)
-
-            profile[attack_type][column] = metrics
+            if column in CATEGORICAL_COLUMNS:
+                mode = float(values.mode().iloc[0])
+                profile[class_label][column] = (
+                    int(mode) if mode.is_integer() else round(mode, 3)
+                )
+            else:
+                profile[class_label][column] = round(float(values.mean()), 3)
 
     if not profile:
         raise ValueError("No usable training rows found for the Laya profile.")
+    
+    with open(PROFILE_CACHE_FILE, "w") as f:
+        json.dump({"seed": RANDOM_SEED, "profile": profile}, f)
+
 
     return profile
 
-training_profile = train_laya_profile()
+# ==========================================
+# 5. Classify held-out sampled rows and report evaluation metrics
+# ==========================================
+def evaluate_test_data(agent, max_rows=None):
 
+    # Prep data for Laya interpretation if needed
+    global training_set, testing_set, training_profile
 
+    if training_set is None:
+        logger.warning(f"Training set not found. Attempting to train profile now...")
+        training_set, testing_set = load_and_split_data()
+        training_profile = train_laya_profile(training_set)
+        logger.info(f"Data profile to be passed to Laya: {training_profile}")
+    
+    
+    y_true = [] # Actual value from CSV
+    y_pred = [] # Laya prediction (index corresponds to y_true's)
 
+    logger.info(f"Beginning evaluation on {len(testing_set)} held-out rows...")
+    test_data = testing_set if max_rows is None else testing_set.head(max_rows)
 
-def evaluate(agent, traffic_analyzer)->tuple[list,list]:
-    threats, metadatas = [],[]
+    # Iterate through each held-out row and ask Laya to classify its features
+    for _, row in tqdm(test_data.iterrows(), total=len(test_data)):
+        true_label = dict_3classes[row[y_column]]
+        features = {column: float(row[column]) for column in X_columns}
 
-     # Reads data from capture
-    try:
-        capture = rdpcap(CAPTURED_DATA)
-    except Scapy_Exception as e:
-        if "No data could be read!" in str(e):
-            return threats, metadatas
-        else:
-            logger.error(e)
-            raise
-    count = 0
+        # Text given to the model
+        state = (
+            "Feature definitions and the statistic used to summarize each "
+            "feature in training data:\n"
+            f"{json.dumps(FEATURE_DEFINITIONS, separators=(',', ':'))}\n\n"
+            "Training profile values are grouped by attack type and feature:\n"
+            f"{json.dumps(training_profile, separators=(',', ':'))}\n\n"
+            "This held-out test record is being scrutinized for a potential "
+            "attack. Test-record values below are raw values from one row; "
+            "they are not the training aggregates:\n"
+            "Test record data:\n"
+            f"{json.dumps(features, separators=(',', ':'))}"
+        )
 
-    # Iterates through the windows of the capture
-    print("Iterating...")
-    for i in range(0, len(capture), WINDOW_SIZE):
+        result = agent.predict_long(state, questions)
+        predicted_label = result["answers"]["attack_type"]["choice"]
+        y_true.append(true_label)
+        y_pred.append(predicted_label)
 
-        window = capture[i:i+WINDOW_SIZE]
+    if not y_true:
+        raise ValueError("No test records were loaded.")
 
-        try:
-            count += len(window) # May be less than WINDOW_SIZE at end of array
+    labels = ["Benign", "DoS", "DDoS"]
+    print("Confusion matrix (rows=true, columns=predicted):")
+    print(confusion_matrix(y_true, y_pred, labels=labels))
+    print(f"Accuracy: {np.mean(np.array(y_true) == np.array(y_pred)):.3f}")
+    
+    return y_true, y_pred
 
-            # Samples the window for information
-            si = 0
-            sample = window[si]
-            sampled = False
-            while not sampled and si < len(window):
-                if IP not in sample and (si+1) < len(window):
-                        si += 1
-                        sample = window[si]
-                elif IP in sample:
-                    sampled = True
-            # No IP packets to sample in window
-            if not sampled:
-                continue
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser("Laya Classifier")
+    parser.add_argument(
+        "--subfolder", 
+        help=("The subfolder for the Laya repository being loaded."
+        "The default repo, 'convaiinnovations/laya,' has english, \
+            multilingual, and typed-decisions as options."
+        "Default is typed-decisions."
+        )
+    )
+    parser.add_argument(
+        "-r",
+        "--maxrows",
+        type=int
+    )
+    args = parser.parse_args()
 
-            # Extract details
+    # Selects the model subfolder. Laya defaults to english, so writing
+    #  it as a parameter will convert it to NoneType
+    if args.subfolder:
+        subfolder = args.subfolder if args.subfolder != "english" else None
+    else:
+        subfolder = "typed-decisions"
 
-            src_ip = sample[IP].src
-            dst_ip = sample[IP].dst
-            src_port = "N/A"
-            dst_port = "N/A"
-            if TCP in sample:
-                src_port = sample[TCP].sport
-                dst_port = sample[TCP].dport
-            elif UDP in sample:
-                src_port = sample[UDP].sport
-                dst_port = sample[UDP].dport
+    agent = laya.load("convaiinnovations/laya", subfolder=subfolder)
+    evaluate_test_data(agent, max_rows=args.maxrows)
 
-            if traffic_analyzer:
-                feature_dict = traffic_analyzer.extract_features_from_window(window)
-
-                # Convert to serializable types
-                for key, value in feature_dict.items():
-                    if type(value) in (Decimal, EDecimal):
-                        feature_dict[key] = float(value)
-            else:
-                feature_dict = {col: 0 for col in X_columns}
-
-            #TODO: Change 'questions' based on parameter
-
-
-            
-            state = (
-                "Training-data summary by attack type and feature:\n"
-                f"{json.dumps(training_profile, separators=(',', ':'))}\n\n"
-                "The current packet window is being scrutinized for a potential attack.\n"
-                f"Current packet window data:\n{json.dumps(feature_dict, separators=(',', ':'))}"
-            )
-
-            # Calculate anomaly probabilities
-
-            result = agent.predict_long(state, questions)
-            answers = result["answers"]
-
-            # Handle anomaly presence (>50% chance of presence)
-            if answers["is_threat"]["confidence"] > 0.5:
-                print(f"Threat detected in window {i/WINDOW_SIZE}.")
-                confidence = answers["is_threat"]["confidence"]
-
-                threat = {
-                    "type": "anomaly",
-                    "confidence": confidence,
-                }
-
-                metadata = {
-                    "detection_source": "laya",
-                    "source_ip": src_ip,
-                    "destination_ip": dst_ip,
-                    "source_port": src_port,
-                    "destination_port": dst_port
-                }
-
-                threats.append(threat)
-                metadatas.append(metadata)
-
-        except AttributeError as e:
-            logger.info(f"Issue reading packet data: {e}")
-
-    # Log threat windows
-    logger.log(logging.INFO, f"Analyzed {count} packets.\n {len(threats)} threats:\n")
-    for i,t,m in zip(range(len(threats)), threats, metadatas): 
-        if t.get("type") == "anomaly":
-            logger.info(f"{i:04d}) Confidence: {t["confidence"]} | {m["source_ip"]}:{m["source_port"]} -> {m["destination_ip"]}:{m["destination_port"]}")
-    gc.collect()
-
-    return threats, metadatas
+    logger.info(f"Exiting...")
