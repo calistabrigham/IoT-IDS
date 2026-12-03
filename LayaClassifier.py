@@ -1,24 +1,24 @@
+import argparse
 import asyncio
-import gc
-import random
-import json
-import logging
-import os
-import numpy as np
-import pandas as pd
-import pyshark
 from collections import Counter
+from decimal import Decimal
+import gc
+import json
+import laya
+import logging
+import numpy as np
+import os
+import pandas as pd
+from pathlib import Path
+import pyshark
+import random
+from scapy.all import IP, rdpcap, Scapy_Exception, TCP, UDP
+from scapy.utils import EDecimal
 from sklearn.linear_model import SGDClassifier
 from sklearn.metrics import confusion_matrix
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
-from pathlib import Path
-from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
 from trafficanalyzer import TrafficAnalyzer
-from decimal import Decimal
-from scapy.utils import EDecimal
-import laya
-import argparse
 
 # ==========================================
 # 1. Configuration & Column Setup
@@ -137,7 +137,7 @@ questions = {
 }
 
 # Protocol Type contains integer category codes; the other selected columns
-#  are numeric flow measurements or proportions.
+#  are numeric flow measurements or proportions. TODO: Update?
 CATEGORICAL_COLUMNS = {"Protocol Type"}
 
 # The Laya model needs to have context of what these fields mean beyond the
@@ -206,14 +206,15 @@ PROFILE_CACHE_FILE = "laya_profile.json"
 # ==========================================
 # 2. Memory-Optimized Data Cleaner
 # ==========================================
+"""
+Matches the filename against known classes 
+(e.g. 'BenignTraffic2.pcap.csv' -> 'BenignTraffic').
+"""
 def extract_label_from_filename(file_path, valid_classes):
-    """Matches the filename against known classes (e.g.
-    'BenignTraffic2.pcap.csv' -> 'BenignTraffic').
-    """
     filename = os.path.basename(file_path).lower()
 
     # Sort classes by length descending so longer names match first
-    # (e.g. 'DDoS-SYN_Flood' matches before 'DoS-SYN_Flood')
+    #  (e.g. 'DDoS-SYN_Flood' matches before 'DoS-SYN_Flood')
     for cls in sorted(valid_classes, key=len, reverse=True):
         if cls.lower() in filename:
             return cls
@@ -223,8 +224,10 @@ def extract_label_from_filename(file_path, valid_classes):
         " in dict_3classes."
     )
 
+"""
+Loads a CSV, cleans infinity/NaN values, and returns valid rows.
+"""
 def load_and_clean_csv(file_path, x_cols):
-    """Loads a CSV, cleans infinity/NaN values, and returns valid rows."""
     # Enforce float32 to cut memory usage by 50%
     df = pd.read_csv(file_path, usecols=x_cols, dtype={col: np.float32 for col in x_cols})
 
@@ -354,7 +357,7 @@ def load_and_split_data():
     ).reset_index(drop=True)
 
     # Log the final class counts as a quick check that both splits contain
-    # balanced examples from each configured category.
+    #  balanced examples from each configured category.
     logger.info(
         "Sampled rows by class — training: %s; testing: %s",
         training_data[y_column].map(dict_3classes).value_counts().to_dict(),
@@ -375,13 +378,6 @@ def train_laya_profile(training_data)->dict:
 
     profile = {}
     grouped_labels = training_data[y_column].map(dict_3classes)
-
-    """try:
-        with open("laya_profile.json", "r") as f:
-            profile = dict(json.loads(f.read()))
-            return profile
-    except Exception as e:
-        logger.warning(f"Unable to load profile from file: {e}")"""
 
     for class_label in grouped_labels.dropna().unique():
         class_rows = training_data.loc[grouped_labels == class_label, X_columns]
@@ -457,9 +453,11 @@ def evaluate_test_data(agent, max_rows=None):
         raise ValueError("No test records were loaded.")
 
     labels = ["Benign", "DoS", "DDoS"]
-    print("Confusion matrix (rows=true, columns=predicted):")
-    print(confusion_matrix(y_true, y_pred, labels=labels))
-    print(f"Accuracy: {np.mean(np.array(y_true) == np.array(y_pred)):.3f}")
+    logger.info(
+        "Confusion matrix (rows=true, columns=predicted):"
+        f"{confusion_matrix(y_true, y_pred, labels=labels)}"
+        f"Accuracy: {np.mean(np.array(y_true) == np.array(y_pred)):.3f}"
+    )
     
     return y_true, y_pred
 
