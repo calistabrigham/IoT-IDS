@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 captured.pcap
 ids_alerts.log
+__pycache__/
+*.pcap
+*.pyc
