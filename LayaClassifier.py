@@ -23,7 +23,8 @@ from trafficanalyzer import TrafficAnalyzer
 # ==========================================
 # 1. Configuration & Column Setup
 # ==========================================
-logger = logging.Logger("SGDClassifier")
+logging.basicConfig(level=logging.DEBUG)
+logger = logging.getLogger("Laya Classifier")
 CONFIG_FILE = "ids.config"
 with open(CONFIG_FILE) as f:
     config = dict(json.loads(f.read()))
@@ -452,12 +453,43 @@ def evaluate_test_data(agent, max_rows=None):
     if not y_true:
         raise ValueError("No test records were loaded.")
 
-    labels = ["Benign", "DoS", "DDoS"]
+    # Calculate stats to log to file
+    labels = ["Benign", "DoS", "DDoS"] #TODO: Parameterize for 2dict
+    c_matrix = confusion_matrix(y_true, y_pred, labels=labels)
+    total = c_matrix.sum()
+
+    tp,tn,fp,fn = 0,0,0,0 # Global counts
+    metrics = {} # By-label
+    for i,label in enumerate(labels):
+        t_pos = c_matrix[i,i]
+        f_pos = c_matrix[:,i].sum() - t_pos
+        f_neg = c_matrix[i,:].sum() - t_pos
+        t_neg = total - t_pos - f_pos - f_neg
+        metrics[label] = {"TP":t_pos,"TN":t_neg,"FP":f_pos,"FN":f_neg}
+
+        tp += t_pos
+        tn += t_neg
+        fp += f_pos
+        fn += f_neg
+
+    recall = tp / (tp + fn)
+    precision = tp/(tp+fp)
+    statistics = {
+        "Accuracy": np.mean(np.array(y_true) == np.array(y_pred)),
+        "Recall": recall,
+        "Precision": precision,
+        "F1-Score": 2*((precision*recall)/(precision+recall))
+    }
+
+
     logger.info(
         "Confusion matrix (rows=true, columns=predicted):"
-        f"{confusion_matrix(y_true, y_pred, labels=labels)}"
-        f"Accuracy: {np.mean(np.array(y_true) == np.array(y_pred)):.3f}"
-    )
+        f"{c_matrix}"
+        f"Accuracy: {statistics["Accuracy"]:.3f}"
+        f"Recall: {recall:.3f}"
+        f"Precision: {precision:.3f}"
+        f"F1-Score: {statistics['F1-Score']:.3f}"
+    )    
     
     return y_true, y_pred
 
