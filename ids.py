@@ -14,8 +14,7 @@ import pyshark
 import threading
 import time
 from datetime import datetime
-import detection_lr
-import detection_xgb
+import detection_lr, detection_xgb, detection_if
 from trafficanalyzer import TrafficAnalyzer
 
 CONFIG_FILE = "ids.config"
@@ -104,9 +103,9 @@ class IntrusionDetectionSystem:
 
         # a detection-engine instance
         if config.get("WINDOW_SIZE"):
-            self.detection_engine = detection_lr.LRDetectionEngine(window_size=config.get("WINDOW_SIZE"))
+            self.detection_engine = detection_if.IFDetectionEngine(window_size=config.get("WINDOW_SIZE"))
         else:
-            self.detection_engine = detection_lr.LRDetectionEngine()
+            self.detection_engine = detection_if.IFDetectionEngine()
 
         self.alert_system = AlertSystem() # an alert-system instance
         self.traffic_analyzer = TrafficAnalyzer() # a traffic-analyzer instance
