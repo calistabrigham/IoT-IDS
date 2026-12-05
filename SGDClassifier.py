@@ -279,52 +279,60 @@ def train(task_name, label_map=None):
 
     return model, all_classes
 
-# ==========================================
-# 7. Evaluate Model on Live Data (Incremental)
-# ==========================================
+"""
+Evaluates data from .pcap file, comparing it against the trained data
+for the given model.
+"""
+#TODO: Remove all_classes? This branch specifically handles a binary
+#       classification system, so it's not needed here.
 def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=None, traffic_analyzer:TrafficAnalyzer=None):
-    logger.log(logging.INFO, "Evaluating captured traffic...")
+    logger.info("Evaluating captured traffic...")
     threats = [] # Packet threat list
     metadatas = [] # Per-packet metadata list
 
-    # The IDS model reads captured data from .pcap files, so I
-    #  used scapy to read it instead of using the CSV load function.
-    #  Changed from pyshark due to issues running in async loop.
+    # Reads data from capture
     try:
         capture = rdpcap(CAPTURED_DATA)
     except Scapy_Exception as e:
         if "No data could be read!" in str(e):
-            return threats, metadata
+            return threats, metadatas
         else:
             logger.error(e)
             raise
     count = 0
 
+    # Iterates through the windows of the capture
+    print("Iterating...")
     for i in range(0, len(capture), WINDOW_SIZE):
+
         window = capture[i:i+WINDOW_SIZE]
 
         try:
             count += len(window) # May be less than WINDOW_SIZE at end of array
-            
+
+            # Samples the window for information
             si = 0
             sample = window[si]
             sampled = False
             while not sampled and si < len(window):
-                if IP not in sample:
-                    si += 1
-                else:
+                if IP not in sample and (si+1) < len(window):
+                        si += 1
+                        sample = window[si]
+                elif IP in sample:
                     sampled = True
-            # No IP packets to sample
+            # No IP packets to sample in window
             if not sampled:
                 continue
+
+            # Extract details
 
             src_ip = sample[IP].src
             dst_ip = sample[IP].dst
             src_port = "N/A"
             dst_port = "N/A"
             if TCP in sample:
-                src_port = sample[IP].sport
-                dst_port = sample[IP].dport
+                src_port = sample[TCP].sport
+                dst_port = sample[TCP].dport
             elif UDP in sample:
                 src_port = sample[UDP].sport
                 dst_port = sample[UDP].dport
@@ -333,6 +341,8 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
                 feature_dict = traffic_analyzer.extract_features_from_window(window)
             else:
                 feature_dict = {col: 0 for col in X_columns}
+
+            # Calculate anomaly probabilities
 
             raw_vector = np.array(
                 [[feature_dict.get(col, 0.0) for col in X_columns]], 
@@ -344,8 +354,10 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
             prediction = model.predict(X)[0]
             probabilities = model.predict_proba(X)[0]
             classes = model.classes_
-
+            print(probabilities, feature_dict["Rate"])
+            # Handle anomaly presence (>50% chance of presence)
             if prediction == "Attack":
+                print(f"Threat detected in window {i/WINDOW_SIZE}.")
                 class_idx = np.where(classes == "Attack")[0][0]
                 confidence = probabilities[class_idx]
 
@@ -355,6 +367,7 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
                 }
 
                 metadata = {
+                    "detection_source": "model",
                     "source_ip": src_ip,
                     "destination_ip": dst_ip,
                     "source_port": src_port,
@@ -365,12 +378,13 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
                 metadatas.append(metadata)
 
         except AttributeError as e:
-            logger.log(logging.INFO, f"Issue reading packet data: {e}")
+            logger.info(f"Issue reading packet data: {e}")
 
+    # Log threat windows
     logger.log(logging.INFO, f"Analyzed {count} packets.\n {len(threats)} threats:\n")
     for i,t,m in zip(range(len(threats)), threats, metadatas): 
         if t.get("type") == "anomaly":
-            logger.log(logging.INFO, f"{i:04d}) Confidence: {t["confidence"]} | {m["source_ip"]}:{m["source_port"]} -> {m["destination_ip"]}:{m["destination_port"]}")
+            logger.info(f"{i:04d}) Confidence: {t["confidence"]} | {m["source_ip"]}:{m["source_port"]} -> {m["destination_ip"]}:{m["destination_port"]}")
     gc.collect()
     
     return threats, metadatas

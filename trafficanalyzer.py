@@ -61,7 +61,7 @@ class TrafficAnalyzer:
 
         average_header_length = 0
         if header_lengths:
-            average_header_length = numpy.average(header_lengths) \
+            average_header_length = numpy.average(header_lengths)
 
         protocol_type = 6 if tcp_count > udp_count else 17
         
@@ -104,80 +104,3 @@ class TrafficAnalyzer:
               "Number": total_packets,
               "Variance": variance_size
         }
-
-
-    def analyze_packet(self, packet):
-        if IP in packet and TCP in packet:
-            ip_src = packet[IP].src
-            ip_dst = packet[IP].dst
-            port_src = packet[TCP].sport
-            port_dst = packet[TCP].dport
-
-            flow_key = (ip_src, ip_dst, port_src, port_dst)
-
-            # Update flow statistics
-            stats = self.flow_stats[flow_key]
-            stats['packet_count'] += 1
-            stats['byte_count'] += len(packet)
-            current_time = packet.time
-
-            if not stats['start_time']:
-                stats['start_time'] = current_time
-            stats['last_time'] = current_time
-
-            return self.extract_features(packet, stats)
-
-    def extract_features(self, packet, stats):
-        dt = stats['last_time'] - stats['start_time']
-        packet_size = len(packet)
-        return """{
-            "Header_Length": len(packet.payload) if hasattr(packet, 'payload') else 0,
-            "Protocol Type": ,
-            "Rate": ,
-            
-            'fin_flag_number': packet[TCP].flags & 0x01,
-            'syn_flag_number': packet[TCP].flags & 0x02,
-            'rst_flag_number': packet[TCP].flags & 0x04,
-            'psh_flag_number': packet[TCP].flags & 0x08,
-            'ack_flag_number': packet[TCP].flags & 0x10,
-            "ece_flag_number": ,
-            "cwr_flag_number": ,
-
-            "ack_count": packet[TCP],
-            "syn_count": ,
-            "fin_count": ,
-            "rst_count": ,
-
-            "HTTP": ,
-            "HTTPS": ,
-            "DNS": ,
-            "Telnet": ,
-            "SMTP": ,
-            "SSH": ,
-            "IRC": ,
-            "TCP": 1 if TCP in packet else 0,
-            "UDP": 1 if UDP in packet else 0,
-            "DHCP": ,
-            "ARP": ,
-            "ICMP": ,
-            "IPv": ,
-            "LLC": ,
-
-            "Tot sum": packet_size,
-            'Min': packet_size,
-            'Max': packet_size,
-            'AVG': packet_size,
-            "Std": ,
-            'Tot size': packet_size,
-            "IAT": ,
-            "Number": ,
-            "Variance": ,
-
-            'packet_size': packet_size,
-            'flow_duration': dt,
-            'packet_rate': stats['packet_count'] / dt if dt > 0 else 0,
-            'byte_rate': stats['byte_count'] / dt if dt > 0 else 0,
-            'tcp_flags': packet[TCP].flags,
-            'window_size': packet[TCP].window,            
-        }
-        """
