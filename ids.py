@@ -14,6 +14,10 @@ import json
 import pyshark
 import threading
 import time
+from datetime import datetime
+import detection_lr
+import detection_xgb
+from trafficanalyzer import TrafficAnalyzer
 
 CONFIG_FILE = "ids.config"
 
@@ -25,6 +29,7 @@ class PacketCapture:
         self.interface = interface # the network interface on which to run the packet capture
         self.packets = None # the pyshark handle
         self.thread = None # the thread to handle the packet capture
+        self.is_running = False
 
     # Initializes and starts the thread
     def start(self):
@@ -37,6 +42,7 @@ class PacketCapture:
         asyncio.set_event_loop(loop)
         self.packets = pyshark.LiveCapture(interface=self.interface, eventloop=loop, output_file="captured.pcap")
         self.packets.sniff() # capture all packets on the interface
+        self.is_running = True
 
     # Stops the packet capture and the thread
     def stop(self):
@@ -44,6 +50,7 @@ class PacketCapture:
             self.packets.close() # close the packet capture before joining
         if self.thread:
             self.thread.join(timeout=2) # wait for the thread to join
+        self.is_running = False
 
 
 """
@@ -74,12 +81,13 @@ class AlertSystem:
             "details": threat
         }
 
-        # Log all alerts as warnings by default
-        self.logger.warning(json.dumps(alert))
-
-        # Escalate alert if confidence > 0.8
+        # Log alert as critical if confidence > 0.8
         if alert["confidence"] > 0.8:
             self.logger.critical(f"High confidence threat detected: {json.dumps(alert)}")
+        # Otherwise, log alert as warning
+        else:
+            self.logger.warning(json.dumps(alert))
+
 
 """
 Handles running all the components of the IDS
@@ -95,6 +103,7 @@ class IntrusionDetectionSystem:
         else:
             self.detection_engine = detectionengine.DetectionEngine()
 
+        self.detection_xgb = detection_xgb.XGBDetectionEngine() # a detection-engine instance
         self.alert_system = AlertSystem() # an alert-system instance
         self.traffic_analyzer = TrafficAnalyzer()
 
@@ -129,7 +138,7 @@ class IntrusionDetectionSystem:
                 break
 
 
-if __name__ == "__main__":        
+if __name__ == "__main__":
     arg_parser = argparse.ArgumentParser("IDS System")
     arg_parser.add_argument("-o", "--offline", action="store_true", help="Run model against .pcap file instead of live capture")
     arg_parser.add_argument("-i", "--interface", action="store", help="Select the interface to monitor traffic on")
