@@ -92,24 +92,30 @@ class AlertSystem:
 Handles running all the components of the IDS
 """
 class IntrusionDetectionSystem:
-    def __init__(self, interface, config: dict):
-        self.interface = interface # the network interface to monitor
-        self.packet_capture = PacketCapture(interface=self.interface) # a packet-capture instance
+    def __init__(self, config: dict, live=True):
+        if live:
+            # the network interface to monitor
+            if (config.get["INTERFACE"]):
+                self.interface = config.get["INTERFACE"]
+            else:
+                self.interface = "eth0"
+
+            self.packet_capture = PacketCapture(interface=self.interface) # a packet-capture instance
 
         # a detection-engine instance
-        if config.get("window_size"):
-            self.detection_engine = detection_lr.LRDetectionEngine(window_size=config.get("window_size"))
+        if config.get("WINDOW_SIZE"):
+            self.detection_engine = detection_lr.LRDetectionEngine(window_size=config.get("WINDOW_SIZE"))
         else:
             self.detection_engine = detection_lr.LRDetectionEngine()
 
         self.alert_system = AlertSystem() # an alert-system instance
-        self.traffic_analyzer = TrafficAnalyzer()
+        self.traffic_analyzer = TrafficAnalyzer() # a traffic-analyzer instance
 
     # Starts the IDS on the given interface or an offline file
-    def start(self, live=True, test=True, skip_signature=False):
+    def start(self, live=True, test=True):
         if live:
             print(f"Starting IDS on interface {self.interface}")
-            self.packet_capture.start() #start the packet capture
+            self.packet_capture.start() # start the packet capture
         else:
             print(f"Starting IDS in offline mode")
 
@@ -119,7 +125,7 @@ class IntrusionDetectionSystem:
         while True:
             try:
                 # Run the ML model on the packets captured so far
-                threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats, disable_sig=skip_signature)
+                threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats)
 
                 if len(threats) == 0:
                     print("No threats found!")
@@ -131,10 +137,10 @@ class IntrusionDetectionSystem:
                 time.sleep(3)
             except KeyboardInterrupt:
                 print("Stopping IDS...")
-                if self.packet_capture.is_running:
+                if live and self.packet_capture.is_running:
                     self.packet_capture.stop() # stop the packet capture
                 if test:
-                    self.detection_xgb.test_on_dataset()
+                    self.detection_engine.test_on_dataset()
                 break
 
 
@@ -142,7 +148,6 @@ if __name__ == "__main__":
     arg_parser = argparse.ArgumentParser("IDS System")
     arg_parser.add_argument("-o", "--offline", action="store_true", help="Run model against .pcap file instead of live capture")
     arg_parser.add_argument("-i", "--interface", action="store", help="Select the interface to monitor traffic on")
-    arg_parser.add_argument("-mo", "--modelonly", action="store_true", help="Skips signature-based detection")
     arg_parser.add_argument("-t", "--test", action="store_true", help="Test model against dataset after running")
     args = arg_parser.parse_args()
 
@@ -150,9 +155,9 @@ if __name__ == "__main__":
         config=dict(json.loads(f.read()))
     
     if args.interface:
-        config["interface"] = args.interface
+        config["INTERFACE"] = args.interface
     
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    ids = IntrusionDetectionSystem(args.interface, config)
-    ids.start(live=(not args.offline), test=(args.test), skip_signature=(args.modelonly))
+    ids = IntrusionDetectionSystem(config, live=(not args.offline))
+    ids.start(live=(not args.offline), test=(args.test))
