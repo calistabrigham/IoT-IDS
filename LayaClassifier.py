@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 from collections import Counter
+import csv
 from decimal import Decimal
 import gc
 import json
@@ -46,7 +47,6 @@ with open(CONFIG_FILE) as f:
                WINDOW_SIZE
     )
     
-
 # Modified by Calista to remove columns not found in actual CSV files
 X_columns = [
     "Header_Length",
@@ -116,6 +116,28 @@ dict_2classes = {
     for k, v in dict_3classes.items()
 }
 
+dict_nclasses = {label: label for label in dict_3classes}
+
+multiclass_criteria = {
+    "BenignTraffic": "Benign network traffic with no attack.",
+    "DDoS-RSTFINFlood": "A DDoS flood using TCP RST and FIN packets.",
+    "DDoS-PSHACK_Flood": "A DDoS flood using TCP PSH and ACK packets.",
+    "DDoS-SYN_Flood": "A DDoS flood using TCP SYN packets.",
+    "DDoS-UDP_Flood": "A DDoS flood using UDP packets.",
+    "DDoS-TCP_Flood": "A DDoS flood using TCP packets.",
+    "DDoS-ICMP_Flood": "A DDoS flood using ICMP packets.",
+    "DDoS-SynonymousIP_Flood": "A DDoS flood in the dataset's SynonymousIP category.",
+    "DDoS-ACK_Fragmentation": "A DDoS attack using fragmented ACK traffic.",
+    "DDoS-UDP_Fragmentation": "A DDoS attack using fragmented UDP traffic.",
+    "DDoS-ICMP_Fragmentation": "A DDoS attack using fragmented ICMP traffic.",
+    "DDoS-SlowLoris": "A DDoS attack using the Slowloris technique.",
+    "DDoS-HTTP_Flood": "A DDoS flood using HTTP requests.",
+    "DoS-UDP_Flood": "A DoS flood using UDP packets.",
+    "DoS-SYN_Flood": "A DoS flood using TCP SYN packets.",
+    "DoS-TCP_Flood": "A DoS flood using TCP packets.",
+    "DoS-HTTP_Flood": "A DoS flood using HTTP requests.",
+}
+
 questions = {
     "is_threat": {
         "type": "noul",
@@ -137,9 +159,51 @@ questions = {
     }
 }
 
-# Protocol Type contains integer category codes; the other selected columns
-#  are numeric flow measurements or proportions. TODO: Update?
-CATEGORICAL_COLUMNS = {"Protocol Type"}
+"""
+Return labels, prompt criteria, and instructions for a classifier mode.
+"""
+def get_classification_settings(classification):
+    if classification == "2dict":
+        return (
+            dict_2classes,
+            ["Benign", "Attack"],
+            "What type of traffic is occurring? Choose 'Attack' or 'Benign'.",
+            {
+                "Benign": "No attack is occurring",
+                "Attack": "A denial of service or distributed denial of service attack",
+            },
+        )
+    if classification == "3dict":
+        return (
+            dict_3classes,
+            ["Benign", "DoS", "DDoS"],
+            questions["attack_type"]["instructions"],
+            questions["attack_type"]["criteria"],
+        )
+    if classification == "multiclass":
+        return (
+            dict_nclasses,
+            list(dict_nclasses),
+            "Identify the specific traffic class. Choose exactly one listed label.",
+            multiclass_criteria,
+        )
+    raise ValueError(
+        f"Unsupported classification '{classification}'. "
+        "Expected '2dict', '3dict' (grouped), or 'multiclass'."
+    )
+
+
+def get_classification_questions(classification):
+    _, _, instructions, criteria = get_classification_settings(classification)
+    return {
+        "is_threat": questions["is_threat"],
+        "attack_type": {
+            "type": questions["attack_type"]["type"],
+            "instructions": instructions,
+            "criteria": criteria,
+        },
+    }
+
 
 # The Laya model needs to have context of what these fields mean beyond the
 #  name; feature names are not intuitive, so further detail is needed
@@ -183,27 +247,6 @@ FEATURE_DESCRIPTIONS = {
     "Variance": "Variance of packet lengths in the flow.",
 }
 
-# Summarizes a feature according to a best-fit statistic (i.e., average or mode)
-FEATURE_SUMMARY_TYPES = {
-    column: (
-        "mode (most common category code) across training rows"
-        if column in CATEGORICAL_COLUMNS
-        else "arithmetic mean across training rows"
-    )
-    for column in X_columns
-}
-
-# Complete context of a feature
-FEATURE_DEFINITIONS = {
-    column: {
-        "description": FEATURE_DESCRIPTIONS[column],
-        "training_summary_type": FEATURE_SUMMARY_TYPES[column],
-    }
-    for column in X_columns
-}
-
-PROFILE_CACHE_FILE = "laya_profile.json"
-
 # ==========================================
 # 2. Memory-Optimized Data Cleaner
 # ==========================================
@@ -244,17 +287,16 @@ def load_and_clean_csv(file_path, x_cols):
     return df
 
 # ==========================================
-# 3. Stream chunks for a bounded, benign-vs.-attack-balanced training sample
+# 3. Stream chunks for a bounded sample with the pasted split semantics
 # ==========================================
 CHUNK_ROWS = 25_000
 MAX_ROWS_PER_CLASS = 1_000
 TEST_FRACTION = 0.2
 RANDOM_SEED = 4
 TRAINING_PRIORITY_COLUMN = "_sampling_priority"
-
-training_set = None
+SOURCE_FILE_COLUMN = "_source_file"
 testing_set = None
-training_profile = None
+loaded_data_mode = None
 
 """
 Retrieves data from CSV dataset and shuffles the samples from the
@@ -265,7 +307,7 @@ so that the dataset would only be parsed in chunks. Original efforts
 to create this function are human--GenAI merely optimized it. All GenAI
 modifications have been manually reviewed and edited before being finalized.
 """
-def load_and_split_data():
+def _load_and_split_data(classification, sample_by_source_label=False):
     if not os.path.exists(DATASET_DIRECTORY):
         raise FileNotFoundError(
             f"Dataset directory '{DATASET_DIRECTORY}' does not exist. Please update"
@@ -276,9 +318,14 @@ def load_and_split_data():
     if not csv_files:
         raise ValueError(f"No CSV files found in '{DATASET_DIRECTORY}'.")
 
-    # The reservoir table for each grouped label retains at most
-    #  MAX_ROWS_PER_CLASS rows, regardless of the total dataset size.
-    expected_classes = list(dict.fromkeys(dict_3classes.values()))
+    # Grouped modes keep one reservoir per broad class while loading; multiclass keeps one
+    # per original source label so each attack type can appear in the sample.
+    expected_classes = (
+        list(dict_nclasses)
+        if sample_by_source_label
+        else list(dict.fromkeys(dict_3classes.values()))
+    )
+    benign_class_label = "BenignTraffic" if sample_by_source_label else "Benign"
 
     # Dataset samples kept in memory
     reservoirs = {label: pd.DataFrame() for label in expected_classes}
@@ -291,8 +338,11 @@ def load_and_split_data():
         source_label = extract_label_from_filename(
             file_path, valid_classes=dict_3classes.keys()
         )
-        # Combine individual attack types into the three prediction categories.
-        class_label = dict_3classes[source_label]
+        class_label = (
+            source_label
+            if sample_by_source_label
+            else dict_3classes[source_label]
+        )
 
         for chunk in pd.read_csv(
             file_path,
@@ -305,8 +355,9 @@ def load_and_split_data():
             if chunk.empty:
                 continue
 
-            # Preserve the source label for later conversion to Benign/DoS/DDoS.
+            # Keep source labels intact; the selected mode determines grouping
             chunk[y_column] = source_label
+            chunk[SOURCE_FILE_COLUMN] = str(file_path)
 
             # Assign random priorities so retaining the highest priorities gives
             #  each row seen so far an equal chance of entering this class sample.
@@ -324,102 +375,149 @@ def load_and_split_data():
                 )
             reservoirs[class_label] = candidates.reset_index(drop=True)
 
-    # Downsample each class to the smallest available reservoir so classes are
-    #  balanced. The cap above bounds the maximum number of retained rows.
-    balanced_rows = min(len(reservoirs[label]) for label in expected_classes)
-    if balanced_rows < 2:
-        raise ValueError(
-            "Need at least two valid sampled rows for every class to create "
-            "non-empty training and test sets."
-        )
+    output_columns = X_columns + [y_column]
+    internal_columns = [TRAINING_PRIORITY_COLUMN, SOURCE_FILE_COLUMN]
+    benign_training_frames = []
+    benign_testing_frames = []
+    benign_reservoir = reservoirs[benign_class_label]
 
-    training_frames = []
-    testing_frames = []
-    for class_label in expected_classes:
-        # Remove the internal sampling priority and select the same row count
-        # from every class before making a per-class train/test split.
-        class_sample = reservoirs[class_label].drop(
-            columns=TRAINING_PRIORITY_COLUMN
-        ).sample(
-            n=balanced_rows,
-            random_state=RANDOM_SEED,
-        ).reset_index(drop=True)
+    # Split the retained benign rows independently for each source file.
+    if SOURCE_FILE_COLUMN in benign_reservoir.columns:
+        for file_path in csv_files:
+            if "benign" not in os.path.basename(file_path).lower():
+                continue
 
-        split_index = int(balanced_rows * (1 - TEST_FRACTION))
-        training_frames.append(class_sample.iloc[:split_index])
-        testing_frames.append(class_sample.iloc[split_index:])
+            source_rows = benign_reservoir.loc[
+                benign_reservoir[SOURCE_FILE_COLUMN] == str(file_path)
+            ]
+            if source_rows.empty:
+                continue
 
-    # Combine the per-class splits and shuffle so rows are not grouped by label.
-    training_data = pd.concat(training_frames, ignore_index=True).sample(
-        frac=1, random_state=RANDOM_SEED
-    ).reset_index(drop=True)
-    testing_data = pd.concat(testing_frames, ignore_index=True).sample(
-        frac=1, random_state=RANDOM_SEED
-    ).reset_index(drop=True)
+            source_rows = source_rows.iloc[
+                rng.permutation(len(source_rows))
+            ].reset_index(drop=True)
+            split_index = int(len(source_rows) * (1 - TEST_FRACTION))
+            source_rows = source_rows.drop(columns=internal_columns)
+            benign_training_frames.append(source_rows.iloc[:split_index])
+            benign_testing_frames.append(source_rows.iloc[split_index:])
 
-    # Log the final class counts as a quick check that both splits contain
-    #  balanced examples from each configured category.
+    benign_training = (
+        pd.concat(benign_training_frames, ignore_index=True)
+        if benign_training_frames
+        else pd.DataFrame(columns=output_columns)
+    )
+    benign_testing = (
+        pd.concat(benign_testing_frames, ignore_index=True)
+        if benign_testing_frames
+        else pd.DataFrame(columns=output_columns)
+    )
+
+    benign_training_rows = len(benign_training)
+    attack_class_labels = [
+        class_label
+        for class_label in expected_classes
+        if class_label != benign_class_label
+        and not reservoirs[class_label].empty
+    ]
+
+    attack_frames = [
+        reservoirs[class_label] for class_label in attack_class_labels
+    ]
+    if attack_frames:
+        attack_rows = pd.concat(attack_frames, ignore_index=True)
+        attack_rows = attack_rows.iloc[
+            rng.permutation(len(attack_rows))
+        ].reset_index(drop=True)
+        attack_rows = attack_rows.drop(columns=internal_columns)
+    else:
+        attack_rows = pd.DataFrame(columns=output_columns)
+
+    attack_training = attack_rows.iloc[:benign_training_rows]
+    attack_testing = attack_rows.iloc[benign_training_rows:]
+
+    # Shuffle both final splits after the benign/attack partitions are combined.
+    training_data = pd.concat(
+        [benign_training, attack_training], ignore_index=True
+    ).sample(frac=1, random_state=RANDOM_SEED).reset_index(drop=True)
+    testing_data = pd.concat(
+        [benign_testing, attack_testing], ignore_index=True
+    ).sample(frac=1, random_state=RANDOM_SEED).reset_index(drop=True)
+
+    label_map, _, _, _ = get_classification_settings(classification)
     logger.info(
-        "Sampled rows by class — training: %s; testing: %s",
-        training_data[y_column].map(dict_3classes).value_counts().to_dict(),
-        testing_data[y_column].map(dict_3classes).value_counts().to_dict(),
+        "Split rows by class — training: %s; testing: %s",
+        training_data[y_column].map(label_map).value_counts().to_dict(),
+        testing_data[y_column].map(label_map).value_counts().to_dict(),
     )
     return training_data, testing_data
 
-# ==========================================
-# 4. Build the Laya training profile from the sampled training rows
-# ==========================================
-#TODO: Parameterize classification
-def train_laya_profile(training_data)->dict:
-    if os.path.exists(PROFILE_CACHE_FILE):
-        with open(PROFILE_CACHE_FILE, "r") as f:
-            cached_data = json.load(f)
-        if cached_data.get("seed") == RANDOM_SEED:
-            return cached_data["profile"]
 
-    profile = {}
-    grouped_labels = training_data[y_column].map(dict_3classes)
-
-    for class_label in grouped_labels.dropna().unique():
-        class_rows = training_data.loc[grouped_labels == class_label, X_columns]
-        profile[class_label] = {}
-
-        for column in X_columns:
-            values = class_rows[column].dropna()
-            if values.empty:
-                continue
-            if column in CATEGORICAL_COLUMNS:
-                mode = float(values.mode().iloc[0])
-                profile[class_label][column] = (
-                    int(mode) if mode.is_integer() else round(mode, 3)
-                )
-            else:
-                profile[class_label][column] = round(float(values.mean()), 3)
-
-    if not profile:
-        raise ValueError("No usable training rows found for the Laya profile.")
-    
-    with open(PROFILE_CACHE_FILE, "w") as f:
-        json.dump({"seed": RANDOM_SEED, "profile": profile}, f)
+def load_and_split_data(classification="3dict"):
+    if classification == "multiclass":
+        return load_and_split_data_multiclass()
+    return _load_and_split_data(classification)
 
 
-    return profile
+"""
+Organize data for multiclass specifically
+"""
+def load_and_split_data_multiclass():
+    return _load_and_split_data("multiclass", sample_by_source_label=True)
 
 # ==========================================
-# 5. Classify held-out sampled rows and report evaluation metrics
+# 4. Fit Laya on training rows and evaluate test rows
 # ==========================================
-def evaluate_test_data(agent, max_rows=None):
+FIELDNAMES = ["Seed", "Accuracy", "Recall", "Precision", "F1-Score"]
+def log_stats(statistics: dict, classification: str):
+    log_path = os.path.join(
+        "results", 
+        "laya_" + classification + ".csv"
+    )
+    is_new = not os.path.exists(log_path)
+    with open(log_path, "a", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=FIELDNAMES)
 
-    # Prep data for Laya interpretation if needed
-    global training_set, testing_set, training_profile
+        if is_new:
+            writer.writeheader()
 
-    if training_set is None:
-        logger.warning(f"Training set not found. Attempting to train profile now...")
-        training_set, testing_set = load_and_split_data()
-        training_profile = train_laya_profile(training_set)
-        logger.info(f"Data profile to be passed to Laya: {training_profile}")
-    
-    
+        writer.writerow(statistics)
+
+def build_laya_state(row):
+    features = {column: float(row[column]) for column in X_columns}
+    return (
+        "Classify this network-flow record using its observed feature values.\n"
+        "Feature definitions:\n"
+        f"{json.dumps(FEATURE_DESCRIPTIONS, separators=(',', ':'))}\n"
+        "Observed feature values:\n"
+        f"{json.dumps(features, separators=(',', ':'))}"
+    )
+
+
+def evaluate_test_data(
+    agent,
+    max_rows=None,
+    classification="3dict",
+):
+    global testing_set, loaded_data_mode
+
+    label_map, labels, _, _ = get_classification_settings(classification)
+
+    requested_data_mode = (
+        "multiclass" if classification == "multiclass" else "grouped"
+    )
+    if (
+        testing_set is None
+        or loaded_data_mode != requested_data_mode
+    ):
+        logger.info("Evaluation split not found for this mode. Loading it now...")
+        if requested_data_mode == "multiclass":
+            _, testing_set = load_and_split_data_multiclass()
+        else:
+            _, testing_set = load_and_split_data(classification)
+        loaded_data_mode = requested_data_mode
+
+    classification_questions = get_classification_questions(classification)
+
     y_true = [] # Actual value from CSV
     y_pred = [] # Laya prediction (index corresponds to y_true's)
 
@@ -428,24 +526,9 @@ def evaluate_test_data(agent, max_rows=None):
 
     # Iterate through each held-out row and ask Laya to classify its features
     for _, row in tqdm(test_data.iterrows(), total=len(test_data)):
-        true_label = dict_3classes[row[y_column]]
-        features = {column: float(row[column]) for column in X_columns}
-
-        # Text given to the model
-        state = (
-            "Feature definitions and the statistic used to summarize each "
-            "feature in training data:\n"
-            f"{json.dumps(FEATURE_DEFINITIONS, separators=(',', ':'))}\n\n"
-            "Training profile values are grouped by attack type and feature:\n"
-            f"{json.dumps(training_profile, separators=(',', ':'))}\n\n"
-            "This held-out test record is being scrutinized for a potential "
-            "attack. Test-record values below are raw values from one row; "
-            "they are not the training aggregates:\n"
-            "Test record data:\n"
-            f"{json.dumps(features, separators=(',', ':'))}"
-        )
-
-        result = agent.predict_long(state, questions)
+        true_label = label_map[row[y_column]]
+        state = build_laya_state(row)
+        result = agent.predict_long(state, classification_questions)
         predicted_label = result["answers"]["attack_type"]["choice"]
         y_true.append(true_label)
         y_pred.append(predicted_label)
@@ -453,43 +536,66 @@ def evaluate_test_data(agent, max_rows=None):
     if not y_true:
         raise ValueError("No test records were loaded.")
 
-    # Calculate stats to log to file
-    labels = ["Benign", "DoS", "DDoS"] #TODO: Parameterize for 2dict
     c_matrix = confusion_matrix(y_true, y_pred, labels=labels)
-    total = c_matrix.sum()
+    total = int(c_matrix.sum())
 
-    tp,tn,fp,fn = 0,0,0,0 # Global counts
-    metrics = {} # By-label
-    for i,label in enumerate(labels):
-        t_pos = c_matrix[i,i]
-        f_pos = c_matrix[:,i].sum() - t_pos
-        f_neg = c_matrix[i,:].sum() - t_pos
-        t_neg = total - t_pos - f_pos - f_neg
-        metrics[label] = {"TP":t_pos,"TN":t_neg,"FP":f_pos,"FN":f_neg}
+    metrics = {}
+    class_precisions = []
+    class_recalls = []
+    class_f1_scores = []
+    for i, label in enumerate(labels):
+        tp = int(c_matrix[i, i])
+        fp = int(c_matrix[:, i].sum() - tp)
+        fn = int(c_matrix[i, :].sum() - tp)
+        tn = total - tp - fp - fn
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        recall = tp / (tp + fn) if tp + fn else 0.0
+        f1_score = (
+            2 * precision * recall / (precision + recall)
+            if precision + recall
+            else 0.0
+        )
+        metrics[label] = {
+            "TP": tp,
+            "TN": tn,
+            "FP": fp,
+            "FN": fn,
+            "Precision": precision,
+            "Recall": recall,
+            "F1-Score": f1_score,
+        }
+        class_precisions.append(precision)
+        class_recalls.append(recall)
+        class_f1_scores.append(f1_score)
 
-        tp += t_pos
-        tn += t_neg
-        fp += f_pos
-        fn += f_neg
+    if classification == "2dict":
+        precision = metrics["Attack"]["Precision"]
+        recall = metrics["Attack"]["Recall"]
+        f1_score = metrics["Attack"]["F1-Score"]
+    else:
+        precision = float(np.mean(class_precisions))
+        recall = float(np.mean(class_recalls))
+        f1_score = float(np.mean(class_f1_scores))
 
-    recall = tp / (tp + fn)
-    precision = tp/(tp+fp)
     statistics = {
+        "Seed": RANDOM_SEED,
         "Accuracy": np.mean(np.array(y_true) == np.array(y_pred)),
-        "Recall": recall,
         "Precision": precision,
-        "F1-Score": 2*((precision*recall)/(precision+recall))
+        "Recall": recall,
+        "F1-Score": f1_score,
     }
-
 
     logger.info(
         "Confusion matrix (rows=true, columns=predicted):"
-        f"{c_matrix}"
-        f"Accuracy: {statistics["Accuracy"]:.3f}"
-        f"Recall: {recall:.3f}"
-        f"Precision: {precision:.3f}"
+        f"\n{c_matrix}\n"
+        f"Per-class one-vs-rest metrics: {metrics}\n"
+        f"Accuracy: {statistics['Accuracy']:.3f}\n"
+        f"Precision: {statistics['Precision']:.3f}\n"
+        f"Recall: {statistics['Recall']:.3f}\n"
         f"F1-Score: {statistics['F1-Score']:.3f}"
-    )    
+    )
+
+    log_stats(statistics, classification)
     
     return y_true, y_pred
 
@@ -497,27 +603,41 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser("Laya Classifier")
     parser.add_argument(
         "--subfolder", 
-        help=("The subfolder for the Laya repository being loaded."
-        "The default repo, 'convaiinnovations/laya,' has english, \
-            multilingual, and typed-decisions as options."
-        "Default is typed-decisions."
-        )
+        help="Selects the Laya model subfolder to load (defaults to typed-decisions).",
     )
     parser.add_argument(
         "-r",
         "--maxrows",
         type=int
     )
+    parser.add_argument(
+        "--classification",
+        choices=("2dict", "3dict", "multiclass"),
+        default="3dict",
+        help=(
+            "Classification mode: 2dict is binary (Benign/Attack); "
+            "3dict is grouped (Benign/DoS/DDoS); multiclass predicts "
+            "BenignTraffic or a specific attack type."
+        ),
+    )
+    parser.add_argument(
+        "-s", "--seed",
+        help="The seed to randomize to.",
+        type=int
+    )
     args = parser.parse_args()
 
-    # Selects the model subfolder. Laya defaults to english, so writing
-    #  it as a parameter will convert it to NoneType
-    if args.subfolder:
-        subfolder = args.subfolder if args.subfolder != "english" else None
-    else:
-        subfolder = "typed-decisions"
+    # Randomize seed unless specified
+    RANDOM_SEED = random.randint(1, 10**9) if args.seed is None else args.seed
 
+    subfolder = args.subfolder or "typed-decisions"
+    subfolder = None if subfolder == "english" else subfolder
     agent = laya.load("convaiinnovations/laya", subfolder=subfolder)
-    evaluate_test_data(agent, max_rows=args.maxrows)
+
+    evaluate_test_data(
+        agent,
+        max_rows=args.maxrows,
+        classification=args.classification,
+    )
 
     logger.info(f"Exiting...")
