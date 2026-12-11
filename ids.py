@@ -8,15 +8,13 @@ from datetime import datetime
 from trafficanalyzer import TrafficAnalyzer
 import argparse
 import asyncio
-import detectionengine
 import logging
 import json
 import pyshark
 import threading
 import time
 from datetime import datetime
-import detection_lr
-import detection_xgb
+import detection_lr, detection_xgb, detection_if
 from trafficanalyzer import TrafficAnalyzer
 
 CONFIG_FILE = "ids.config"
@@ -83,7 +81,7 @@ class AlertSystem:
 
         # Log alert as critical if confidence > 0.8
         if alert["confidence"] > 0.8:
-            self.logger.critical(f"High confidence threat detected: {json.dumps(alert)}")
+            self.logger.critical(json.dumps(alert))
         # Otherwise, log alert as warning
         else:
             self.logger.warning(json.dumps(alert))
@@ -93,25 +91,28 @@ class AlertSystem:
 Handles running all the components of the IDS
 """
 class IntrusionDetectionSystem:
-    def __init__(self, config: dict):
-        self.interface = config.get("interface", "eth0") # the network interface to monitor
-        self.packet_capture = PacketCapture(interface=self.interface) # a packet-capture instance
+    def __init__(self, config: dict, live=True):
+        if live:
+            # the network interface to monitor
+            self.interface = config.get("INTERFACE", "eth0")
+
+            # a packet-capture instance
+            self.packet_capture = PacketCapture(interface=self.interface)
 
         # a detection-engine instance
-        if config.get("window_size"):
-            self.detection_engine = detectionengine.DetectionEngine(window_size=config.get("window_size"))
+        if config.get("WINDOW_SIZE"):
+            self.detection_engine = detection_if.IFDetectionEngine(window_size=config.get("WINDOW_SIZE"))
         else:
-            self.detection_engine = detectionengine.DetectionEngine()
+            self.detection_engine = detection_if.IFDetectionEngine()
 
-        self.detection_xgb = detection_xgb.XGBDetectionEngine() # a detection-engine instance
         self.alert_system = AlertSystem() # an alert-system instance
-        self.traffic_analyzer = TrafficAnalyzer()
+        self.traffic_analyzer = TrafficAnalyzer() # a traffic-analyzer instance
 
     # Starts the IDS on the given interface or an offline file
     def start(self, live=True, skip_signature=False):
         if live:
             print(f"Starting IDS on interface {self.interface}")
-            self.packet_capture.start() #start the packet capture
+            self.packet_capture.start() # start the packet capture
         else:
             print(f"Starting IDS in offline mode")
 
@@ -123,8 +124,8 @@ class IntrusionDetectionSystem:
                 # Run the ML model on the packets captured so far
                 threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats, disable_sig=skip_signature)
 
-                if len(threats) == 0: pass
-                    #print("No threats found!")
+                if len(threats) == 0:
+                    print("No threats found!")
 
                 # generate an alert for each threat
                 for threat, metadata in zip(threats, metadatas):
@@ -134,7 +135,10 @@ class IntrusionDetectionSystem:
                 break
             except KeyboardInterrupt:
                 print("Stopping IDS...")
-                self.packet_capture.stop()
+                if live and self.packet_capture.is_running:
+                    self.packet_capture.stop() # stop the packet capture
+                if test:
+                    self.detection_engine.test_on_dataset()
                 break
 
 
@@ -143,15 +147,16 @@ if __name__ == "__main__":
     arg_parser.add_argument("-o", "--offline", action="store_true", help="Run model against .pcap file instead of live capture")
     arg_parser.add_argument("-i", "--interface", action="store", help="Select the interface to monitor traffic on")
     arg_parser.add_argument("-mo", "--modelonly", action="store_true", help="Skips signature-based detection")
+    arg_parser.add_argument("-t", "--test", action="store_true", help="Test model against dataset after running")
     args = arg_parser.parse_args()
 
     with open(CONFIG_FILE) as f:
         config=dict(json.loads(f.read()))
     
     if args.interface:
-        config["interface"] = args.interface
+        config["INTERFACE"] = args.interface
     
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    ids = IntrusionDetectionSystem(config)
-    ids.start(live=(not args.offline), skip_signature=(args.modelonly))
+    ids = IntrusionDetectionSystem(config, live=(not args.offline))
+    ids.start(live=(not args.offline), test=(args.test), skip_signature=(args.modelonly))

@@ -279,18 +279,9 @@ def train(task_name, label_map=None):
 
     return model, all_classes
 
-<<<<<<< HEAD
-"""
-Evaluates data from .pcap file, comparing it against the trained data
-for the given model.
-"""
-#TODO: Remove all_classes? This branch specifically handles a binary
-#       classification system, so it's not needed here.
-=======
 # ==========================================
-# 7. Evaluate Model on Live Data (Incremental)
+# 7. Evaluate Model on Live Data
 # ==========================================
->>>>>>> ed9d3d0d47f5c2f07e776f8194e408a3ed0bf665
 def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=None, traffic_analyzer:TrafficAnalyzer=None):
     logger.info("Evaluating captured traffic...")
     threats = [] # Packet threat list
@@ -395,9 +386,6 @@ def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=No
     
     return threats, metadatas
 
-<<<<<<< HEAD
-#train_and_evaluate("Binary test", dict_2classes)
-=======
 # ==========================================
 # 8. Evaluate Model on Dataset (Incremental and Constant Memory)
 # ==========================================
@@ -454,4 +442,3 @@ def test(task_name, model, label_map=None):
 
     del total_cm
     gc.collect()
->>>>>>> ed9d3d0d47f5c2f07e776f8194e408a3ed0bf665
