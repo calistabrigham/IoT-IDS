@@ -599,6 +599,26 @@ def evaluate_test_data(
     
     return y_true, y_pred
 
+class LayaDetectionEngine:
+    def __init__(self, window_size=100):
+        self.window_size = window_size
+        self.agent = laya.load("convaiinnovations/laya", subfolder="typed-decisions")
+
+    """
+    Evaluate against current traffic window
+    """
+    def run_model(self, traffic_analyzer: TrafficAnalyzer, packet_stats: dict):
+        print("WARNING: Laya model currently does not perform live captures.")
+        return [], [] #TODO: Adapt Laya processing to handle live data
+
+    """
+    Performs analysis on static data
+    """
+    def test_on_dataset(self):
+        evaluate_test_data(self.agent, classification="2dict")
+        evaluate_test_data(self.agent, classification="3dict")
+        evaluate_test_data(self.agent, classification="multiclass")
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Laya Classifier")
     parser.add_argument(

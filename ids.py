@@ -14,13 +14,13 @@ import pyshark
 import threading
 import time
 from datetime import datetime
-import detection_lr, detection_xgb, detection_if
+import detection_lr, detection_xgb, detection_if, detection_laya
 from trafficanalyzer import TrafficAnalyzer
 
 CONFIG_FILE = "ids.config"
 
 """
-Handles continuously capture packets on a given interface using pyshark
+Handles continuously captured packets on a given interface using pyshark
 """
 class PacketCapture:
     def __init__(self, interface="eth0"):
@@ -47,9 +47,8 @@ class PacketCapture:
         if self.packets:
             self.packets.close() # close the packet capture before joining
         if self.thread:
-            self.thread.join(timeout=2) # wait for the thread to join
+            self.thread.join(timeout=2)
         self.is_running = False
-
 
 """
 Handles writing threat alerts to a log file
@@ -86,30 +85,50 @@ class AlertSystem:
         else:
             self.logger.warning(json.dumps(alert))
 
-
 """
 Handles running all the components of the IDS
 """
 class IntrusionDetectionSystem:
+    
+    """
+    Initializes the selected model for packet analysis
+    """
+    def _get_detection_engine(self, config: dict):
+        win_size = config.get("WINDOW_SIZE")
+        model = config.get("MODEL")
+
+        if model == "laya":
+            engine = detection_laya.LayaDetectionEngine
+        elif model == "xgboost":
+            engine = detection_xgb.XGBDetectionEngine
+        elif model == "isolation-forest":
+            engine = detection_if.IFDetectionEngine
+        else:
+            engine = detection_lr.LRDetectionEngine
+        
+        if win_size:
+            return engine(window_size=win_size)
+        else:
+            return engine()
+
     def __init__(self, config: dict, live=True):
         if live:
-            # the network interface to monitor
+            # Monitored network interface
             self.interface = config.get("INTERFACE", "eth0")
 
-            # a packet-capture instance
+            # Packet-capture instance
             self.packet_capture = PacketCapture(interface=self.interface)
 
-        # a detection-engine instance
-        if config.get("WINDOW_SIZE"):
-            self.detection_engine = detection_if.IFDetectionEngine(window_size=config.get("WINDOW_SIZE"))
-        else:
-            self.detection_engine = detection_if.IFDetectionEngine()
+        # Detection-engine instance
+        self.detection_engine = self._get_detection_engine(config)
 
-        self.alert_system = AlertSystem() # an alert-system instance
-        self.traffic_analyzer = TrafficAnalyzer() # a traffic-analyzer instance
+        self.alert_system = AlertSystem() # Alert-system instance
+        self.traffic_analyzer = TrafficAnalyzer() # Traffic-analyzer instance
 
-    # Starts the IDS on the given interface or an offline file
-    def start(self, live=True, skip_signature=False):
+    """
+    Starts the IDS on the given interface or an offline file
+    """
+    def start(self, test=False, live=True):
         if live:
             print(f"Starting IDS on interface {self.interface}")
             self.packet_capture.start() # start the packet capture
@@ -118,36 +137,39 @@ class IntrusionDetectionSystem:
 
         packet_stats = {} # database of packet data TODO: flush at specific size?
 
-        # Run until a keyboard interrupt is received
-        while True:
+        # Performs analysis on captured packets, then reports threats (if any)
+        while live:
             try:
-                # Run the ML model on the packets captured so far
-                threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats, disable_sig=skip_signature)
+                # Analyze recent capture
+                threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats)
 
                 if len(threats) == 0:
                     print("No threats found!")
 
-                # generate an alert for each threat
+                # Report anomalies
                 for threat, metadata in zip(threats, metadatas):
                     self.alert_system.generate_alert(threat, metadata)
 
                 time.sleep(3)
-                break
             except KeyboardInterrupt:
                 print("Stopping IDS...")
-                if live and self.packet_capture.is_running:
-                    self.packet_capture.stop() # stop the packet capture
-                if test:
-                    self.detection_engine.test_on_dataset()
+                if self.packet_capture.is_running:
+                    self.packet_capture.stop()
                 break
 
+        # Static dataset analysis
+        if not live or test:
+            self.detection_engine.test_on_dataset()
 
 if __name__ == "__main__":
     arg_parser = argparse.ArgumentParser("IDS System")
+    #TODO: Refactor to support true offline mode--current implementation
+    # simply skips to dataset test.
     arg_parser.add_argument("-o", "--offline", action="store_true", help="Run model against .pcap file instead of live capture")
     arg_parser.add_argument("-i", "--interface", action="store", help="Select the interface to monitor traffic on")
-    arg_parser.add_argument("-mo", "--modelonly", action="store_true", help="Skips signature-based detection")
     arg_parser.add_argument("-t", "--test", action="store_true", help="Test model against dataset after running")
+    arg_parser.add_argument("-m", "--model", choices=("laya", "xgboost", "logistic-regression", "isolation-forest"), default="xgboost", help="Determines the model used in the IDS")
+
     args = arg_parser.parse_args()
 
     with open(CONFIG_FILE) as f:
@@ -155,8 +177,11 @@ if __name__ == "__main__":
     
     if args.interface:
         config["INTERFACE"] = args.interface
-    
+
+    config["MODEL"] = args.model
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     ids = IntrusionDetectionSystem(config, live=(not args.offline))
-    ids.start(live=(not args.offline), test=(args.test), skip_signature=(args.modelonly))
+    
+    ids.start(live=(not args.offline), test=(args.test))
