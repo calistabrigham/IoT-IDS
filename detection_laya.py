@@ -1,3 +1,11 @@
+"""
+Written by Christian Cunningham.
+
+This file contains the specific data summarization and classification
+pipeline for the Laya ML model. While integrated into the ids.py
+workflow, this functions as a standalone file.
+"""
+
 import argparse
 import asyncio
 from collections import Counter
@@ -604,16 +612,65 @@ class LayaDetectionEngine:
         self.window_size = window_size
         self.agent = laya.load("convaiinnovations/laya", subfolder="typed-decisions")
 
-    """
-    Evaluate against current traffic window
-    """
-    def run_model(self, traffic_analyzer: TrafficAnalyzer, packet_stats: dict):
-        print("WARNING: Laya model currently does not perform live captures.")
-        return [], [] #TODO: Adapt Laya processing to handle live data
+    def run_model(self, traffic_analyzer: TrafficAnalyzer, packet_stats: dict): #TODO: is packet_stats needed?
+        if not os.path.exists(CAPTURED_DATA):
+            logger.debug("Waiting for live capture data at %s.", CAPTURED_DATA)
+            return [], []
 
-    """
-    Performs analysis on static data
-    """
+        try:
+            capture = rdpcap(CAPTURED_DATA)
+        except Scapy_Exception as error:
+            if "No data could be read!" in str(error):
+                return [], []
+            raise
+
+        questions = get_classification_questions("2dict")
+        labels = get_classification_settings("2dict")[1]
+        threats = []
+        metadatas = []
+
+        logger.info(f"Analyzing {len(capture)} packets...")
+        for start in range(0, len(capture), WINDOW_SIZE):
+            window = capture[start : start + WINDOW_SIZE]
+            sample = next((packet for packet in window if IP in packet), None)
+            if sample is None:
+                continue
+
+            features = traffic_analyzer.extract_features_from_window(window)
+            state = build_laya_state(features)
+            result = self.agent.predict_long(state, questions)
+            predicted_label = result["answers"]["attack_type"]["choice"]
+            if predicted_label not in labels:
+                raise ValueError(
+                    f"Laya returned unknown binary label: {predicted_label!r}"
+                )
+
+            if predicted_label == "Attack":
+                threat = {"type": predicted_label}
+                answer = result["answers"]["attack_type"]
+                if "confidence" in answer:
+                    threat["confidence"] = float(answer["confidence"])
+                threats.append(threat)
+
+                source_port = destination_port = "N/A"
+                if TCP in sample:
+                    source_port = sample[TCP].sport
+                    destination_port = sample[TCP].dport
+                elif UDP in sample:
+                    source_port = sample[UDP].sport
+                    destination_port = sample[UDP].dport
+
+                metadatas.append(
+                    {
+                        "source_ip": sample[IP].src,
+                        "destination_ip": sample[IP].dst,
+                        "source_port": source_port,
+                        "destination_port": destination_port,
+                    }
+                )
+
+        return threats, metadatas
+
     def test_on_dataset(self):
         evaluate_test_data(self.agent, classification="2dict")
         evaluate_test_data(self.agent, classification="3dict")
