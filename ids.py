@@ -14,7 +14,7 @@ import pyshark
 import threading
 import time
 from datetime import datetime
-import detection_lr, detection_xgb, detection_if, detection_laya
+from detectionengine import LRDetectionEngine, XGBDetectionEngine, IFDetectionEngine, LayaDetectionEngine
 from trafficanalyzer import TrafficAnalyzer
 
 CONFIG_FILE = "ids.config"
@@ -106,13 +106,13 @@ class IntrusionDetectionSystem:
         model = config.get("MODEL")
 
         if model == "laya":
-            engine = detection_laya.LayaDetectionEngine
+            engine = LayaDetectionEngine
         elif model == "xgboost":
-            engine = detection_xgb.XGBDetectionEngine
+            engine = XGBDetectionEngine
         elif model == "isolation-forest":
-            engine = detection_if.IFDetectionEngine
+            engine = IFDetectionEngine
         else:
-            engine = detection_lr.LRDetectionEngine
+            engine = LRDetectionEngine
         
         if win_size:
             return engine(window_size=win_size)

@@ -18,6 +18,22 @@ python3 ./ids.py [OPTIONS]
 
 **model**: The model of choice: *laya*, *xgboost*, *logistic-regression*, *isolation-forest*
 
+## Project Tree
+.
+* [dataset](./dataset)
+* [results](./results)
+* [detectionengine.py](./detectionengine.py)
+* [ids.config](./ids.config)
+* [ids.py](./ids.py)
+* [IF.py](./IF.py)
+* [Laya.py](./Laya.py)
+* [LR.py](./LR.py)
+* [README.md](./README.md)
+* [requirements.txt](./requirements.txt)
+* [trafficanalyzer.py](./trafficanalyzer.py)
+* [XGB.py](./XGB.py)
+
+
 ## Credits and AI Disclaimer
 
 Developed by [Livium129](https://github.com/Livium129), [calistabrigham](https://github.com/calistabrigham), and [ccunni1530](https://github.com/ccunni1530).
