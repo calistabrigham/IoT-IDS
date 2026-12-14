@@ -94,8 +94,8 @@ class IntrusionDetectionSystem:
     def __init__(self, config: dict, live=True):
         if live:
             # the network interface to monitor
-            if (config.get["INTERFACE"]):
-                self.interface = config.get["INTERFACE"]
+            if config.get("INTERFACE"):
+                self.interface = config.get("INTERFACE")
             else:
                 self.interface = "eth0"
 
@@ -103,9 +103,9 @@ class IntrusionDetectionSystem:
 
         # a detection-engine instance
         if config.get("WINDOW_SIZE"):
-            self.detection_engine = detection_if.IFDetectionEngine(window_size=config.get("WINDOW_SIZE"))
+            self.detection_engine = detection_xgb.XGBDetectionEngine(config.get("WINDOW_SIZE"))
         else:
-            self.detection_engine = detection_if.IFDetectionEngine()
+            self.detection_engine = detection_xgb.XGBDetectionEngine()
 
         self.alert_system = AlertSystem() # an alert-system instance
         self.traffic_analyzer = TrafficAnalyzer() # a traffic-analyzer instance
