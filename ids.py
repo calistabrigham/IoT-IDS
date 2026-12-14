@@ -23,14 +23,16 @@ CONFIG_FILE = "ids.config"
 Handles continuously captured packets on a given interface using pyshark
 """
 class PacketCapture:
-    def __init__(self, interface="eth0"):
+    def __init__(self, interface="eth0", output_file="captured.pcap"):
         self.interface = interface # the network interface on which to run the packet capture
+        self.output_file = output_file
         self.packets = None # the pyshark handle
         self.thread = None # the thread to handle the packet capture
         self.is_running = False
 
     # Initializes and starts the thread
     def start(self):
+        self.is_running = True
         self.thread = threading.Thread(target=self.start_capture, daemon=True)
         self.thread.start()
 
@@ -38,9 +40,15 @@ class PacketCapture:
     def start_capture(self):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        self.packets = pyshark.LiveCapture(interface=self.interface, eventloop=loop, output_file="captured.pcap")
-        self.packets.sniff() # capture all packets on the interface
-        self.is_running = True
+        try:
+            self.packets = pyshark.LiveCapture(
+                interface=self.interface,
+                eventloop=loop,
+                output_file=self.output_file,
+            )
+            self.packets.sniff() # capture all packets on the interface
+        finally:
+            self.is_running = False
 
     # Stops the packet capture and the thread
     def stop(self):
@@ -117,7 +125,10 @@ class IntrusionDetectionSystem:
             self.interface = config.get("INTERFACE", "eth0")
 
             # Packet-capture instance
-            self.packet_capture = PacketCapture(interface=self.interface)
+            self.packet_capture = PacketCapture(
+                interface=self.interface,
+                output_file=config.get("CAPTURED_DATA", "captured.pcap"),
+            )
 
         # Detection-engine instance
         self.detection_engine = self._get_detection_engine(config)
@@ -165,7 +176,7 @@ if __name__ == "__main__":
     arg_parser = argparse.ArgumentParser("IDS System")
     #TODO: Refactor to support true offline mode--current implementation
     # simply skips to dataset test.
-    arg_parser.add_argument("-o", "--offline", action="store_true", help="Run model against .pcap file instead of live capture")
+    arg_parser.add_argument("-o", "--offline", action="store_true", help="Skip live capture and run the dataset evaluation")
     arg_parser.add_argument("-i", "--interface", action="store", help="Select the interface to monitor traffic on")
     arg_parser.add_argument("-t", "--test", action="store_true", help="Test model against dataset after running")
     arg_parser.add_argument("-m", "--model", choices=("laya", "xgboost", "logistic-regression", "isolation-forest"), default="xgboost", help="Determines the model used in the IDS")
