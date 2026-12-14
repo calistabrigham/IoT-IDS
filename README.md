@@ -19,9 +19,9 @@ python3 ./ids.py [OPTIONS]
 **model**: The model of choice: *laya*, *xgboost*, *logistic-regression*, *isolation-forest*
 
 ## Project Tree
-.
-* [dataset](./dataset)
-* [results](./results)
+
+* [dataset/](./dataset)
+* [results/](./results)
 * [detectionengine.py](./detectionengine.py)
 * [ids.config](./ids.config)
 * [ids.py](./ids.py)
