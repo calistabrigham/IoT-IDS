@@ -279,12 +279,9 @@ def train(task_name, label_map=None):
 
     return model, all_classes
 
-"""
-Evaluates data from .pcap file, comparing it against the trained data
-for the given model.
-"""
-#TODO: Remove all_classes? This branch specifically handles a binary
-#       classification system, so it's not needed here.
+# ==========================================
+# 7. Evaluate Model on Live Data
+# ==========================================
 def evaluate(model, all_classes, task_name, label_map=None, packet_stats:dict=None, traffic_analyzer:TrafficAnalyzer=None):
     logger.info("Evaluating captured traffic...")
     threats = [] # Packet threat list
