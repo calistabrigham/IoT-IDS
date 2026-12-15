@@ -20,21 +20,21 @@ python3 ./ids.py [OPTIONS]
 
 ## Project Tree
 
-* [components/](./components/)
-|-- [detectionengine.py](./components/detectionengine.py)
-|-- [trafficanalyzer.py](./components/trafficanalyzer.py)
-* [dataset/](./dataset)
-* [legacy/](./legacy/)
-* [models/](./models/)
-|-- [IF.py](./models/IF.py)
-|-- [Laya.py](./models/Laya.py)
-|-- [LR.py](./models/LR.py)
-|-- [XGB.py](./models/XGB.py)
-* [results/](./results)
-* [ids.config](./ids.config)
-* [ids.py](./ids.py)
-* [README.md](./README.md)
-* [requirements.txt](./requirements.txt)
+- [components/](./components/)
+  - [detectionengine.py](./components/detectionengine.py)
+  - [trafficanalyzer.py](./components/trafficanalyzer.py)
+- [dataset/](./dataset)
+- [legacy/](./legacy/)
+- [models/](./models/)
+  - [IF.py](./models/IF.py)
+  - [Laya.py](./models/Laya.py)
+  - [LR.py](./models/LR.py)
+  - [XGB.py](./models/XGB.py)
+- [results/](./results)
+- [ids.config](./ids.config)
+- [ids.py](./ids.py)
+- [README.md](./README.md)
+- [requirements.txt](./requirements.txt)
 
 
 ## Credits and AI Disclaimer
