@@ -20,18 +20,21 @@ python3 ./ids.py [OPTIONS]
 
 ## Project Tree
 
+* [components/](./components/)
+|-- [detectionengine.py](./components/detectionengine.py)
+|-- [trafficanalyzer.py](./components/trafficanalyzer.py)
 * [dataset/](./dataset)
+* [legacy/](./legacy/)
+* [models/](./models/)
+|-- [IF.py](./models/IF.py)
+|-- [Laya.py](./models/Laya.py)
+|-- [LR.py](./models/LR.py)
+|-- [XGB.py](./models/XGB.py)
 * [results/](./results)
-* [detectionengine.py](./detectionengine.py)
 * [ids.config](./ids.config)
 * [ids.py](./ids.py)
-* [IF.py](./IF.py)
-* [Laya.py](./Laya.py)
-* [LR.py](./LR.py)
 * [README.md](./README.md)
 * [requirements.txt](./requirements.txt)
-* [trafficanalyzer.py](./trafficanalyzer.py)
-* [XGB.py](./XGB.py)
 
 
 ## Credits and AI Disclaimer
@@ -40,4 +43,4 @@ Developed by [Livium129](https://github.com/Livium129), [calistabrigham](https:/
 
 Based on the [foundational IDS base code](https://www.freecodecamp.org/news/build-a-real-time-intrusion-detection-system-with-python/) by Chaitanya Rahalkar.
 
-Aspects of this code, such as the base-ids system and the CSV dataset processing, were debugged with the assistance of AI tools. However, suggested edits were confirmed for accuracy before manual implementation. Furthermore, it was used to facilitate the learning process to understand the concepts behind the core systems of Machine Learning and Intrusion Detection Systems. The only code written by AI were the `load_and_clean_csv()` and `extract_label_from_filename()` functions.
+Aspects of this code, such as the base-ids system and the CSV dataset processing, were debugged with the assistance of AI tools. In particular, we used AI to rewrite the dataset authors' original `example.ipynb` file because it was replete with errors; the fixed version is `SGDClassifier.py`. We ended up using both as templates for our model implementations, and there is still a bit of AI code in use (specifically the `load_and_clean_csv()` and `extract_label_from_filename()` functions); but we wrote each model implementation ourselves without AI assistance. Also, any edits suggested by AI were confirmed for accuracy before manual implementation. Finally, we used AI to facilitate the learning process to understand the concepts behind the core systems of Machine Learning and Intrusion Detection Systems.

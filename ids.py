@@ -5,7 +5,6 @@ analyzes each of them to check for the presence of a DoS anomaly.
 """
 
 from datetime import datetime
-from trafficanalyzer import TrafficAnalyzer
 import argparse
 import asyncio
 import logging
@@ -14,8 +13,13 @@ import pyshark
 import threading
 import time
 from datetime import datetime
-from detectionengine import LRDetectionEngine, XGBDetectionEngine, IFDetectionEngine, LayaDetectionEngine
-from trafficanalyzer import TrafficAnalyzer
+from components.detectionengine import (
+    LRDetectionEngine,
+    XGBDetectionEngine,
+    IFDetectionEngine,
+    LayaDetectionEngine
+)
+from components.trafficanalyzer import TrafficAnalyzer
 
 CONFIG_FILE = "ids.config"
 
