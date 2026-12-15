@@ -16,7 +16,7 @@ from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from pathlib import Path
 from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
-from trafficanalyzer import TrafficAnalyzer
+from components.trafficanalyzer import TrafficAnalyzer
 
 DATASET_DIRECTORY = "dataset/CSV/"
 
@@ -25,7 +25,7 @@ Configures the logger and constants used in the program
 and the X columns and y labels for the data
 """
 logger = logging.Logger("IF Model")
-logger.setLevel(logging.DEBUG)
+logger.setLevel(logging.INFO)
 console = logging.StreamHandler()
 console.setLevel(logging.DEBUG)
 formatter = logging.Formatter("%(levelname)s : %(message)s")

@@ -15,7 +15,7 @@ from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from pathlib import Path
 from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
-from trafficanalyzer import TrafficAnalyzer
+from components.trafficanalyzer import TrafficAnalyzer
 
 DATASET_DIRECTORY = "./dataset/CSV/"
 

@@ -1,4 +1,4 @@
-from trafficanalyzer import TrafficAnalyzer
+from .trafficanalyzer import TrafficAnalyzer
 from models import IF, LR, XGB
 from models.Laya import Laya
 
@@ -219,7 +219,7 @@ class LayaDetectionEngine:
         metadata = []
     
         print(f"Performing model detection...")
-        laya_threats, laya_meta = Laya.run_model(traffic_analyzer, packet_stats)
+        laya_threats, laya_meta = self.model.run_model(traffic_analyzer, packet_stats)
         threats += laya_threats
         metadata += laya_meta
     
@@ -227,5 +227,6 @@ class LayaDetectionEngine:
 
     
     def test_on_dataset(self):
+        
         # Test all three classifications
-        Laya.test_on_dataset()
+        self.model.test_on_dataset()

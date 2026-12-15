@@ -31,9 +31,9 @@ class PacketCapture:
             self.is_running = False
 
     # Stops the packet capture and the thread
-    def stop(self):
+    async def stop(self):
         if self.packets:
-            self.packets.close() # close the packet capture before joining
+            await self.packets.close() # close the packet capture before joining
         if self.thread:
             self.thread.join(timeout=2)
         self.is_running = False

@@ -26,12 +26,12 @@ from scapy.utils import EDecimal
 from sklearn.metrics import confusion_matrix
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
-from trafficanalyzer import TrafficAnalyzer
+from components.trafficanalyzer import TrafficAnalyzer
 
 # ==========================================
 # 1. Configuration & Column Setup
 # ==========================================
-logging.basicConfig(level=logging.DEBUG)
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("Laya Classifier")
 CONFIG_FILE = "ids.config"
 with open(CONFIG_FILE) as f:
