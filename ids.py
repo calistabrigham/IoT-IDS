@@ -63,7 +63,7 @@ class IntrusionDetectionSystem:
     """
     Starts the IDS on the given interface or an offline file
     """
-    def start(self, test=False, live=True):
+    async def start(self, test=False, live=True):
         if live:
             print(f"Starting IDS on interface {self.interface}")
             self.packet_capture.start() # start the packet capture
@@ -73,8 +73,8 @@ class IntrusionDetectionSystem:
         packet_stats = {} # database of packet data TODO: flush at specific size?
 
         # Performs analysis on captured packets, then reports threats (if any)
-        while live:
-            try:
+        try:
+            while live:
                 # Analyze recent capture
                 threats, metadatas = self.detection_engine.run_model(self.traffic_analyzer, packet_stats)
 
@@ -85,16 +85,15 @@ class IntrusionDetectionSystem:
                 for threat, metadata in zip(threats, metadatas):
                     self.alert_system.generate_alert(threat, metadata)
 
-                time.sleep(3)
-            except KeyboardInterrupt:
-                print("Stopping IDS...")
-                if self.packet_capture.is_running:
-                    self.packet_capture.stop()
-                break
-
-        # Static dataset analysis
-        if not live or test:
-            self.detection_engine.test_on_dataset()
+                await asyncio.sleep(3)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            print("Stopping IDS...")
+            if self.packet_capture.is_running:
+                await self.packet_capture.stop()
+        finally:
+            # Static dataset analysis
+            if not live or test:
+                self.detection_engine.test_on_dataset()
 
 
 if __name__ == "__main__":
@@ -116,8 +115,9 @@ if __name__ == "__main__":
 
     config["MODEL"] = args.model
 
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
     ids = IntrusionDetectionSystem(config, live=(not args.offline))
     
-    ids.start(live=(not args.offline), test=(args.test))
+    try:
+        asyncio.run(ids.start(live=(not args.offline), test=(args.test)))
+    except KeyboardInterrupt:
+        print("Exiting...")
