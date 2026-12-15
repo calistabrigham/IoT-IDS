@@ -3,6 +3,8 @@ This repository is a prototype Intrusion Detection System (IDS) that is compatib
 
 The live capture currently classifies traffic into one of two categories, benign and attack, though running the sytem in test mode will show performance metrics across binary, grouped, and multiclass data per the [CICIot2023 dataset](https://www.unb.ca/cic/datasets/iotdataset-2023.html) labels.
 
+<img src="https://media.geeksforgeeks.org/wp-content/uploads/20260411103037753853/IDS.webp" alt="IDS implementation diagram" witdth="200"/>
+
 ## Usage
 ```bash
 python3 ./ids.py [OPTIONS]
@@ -14,7 +16,7 @@ python3 ./ids.py [OPTIONS]
 
 **interface**: Selects the interface that the packet capture will observe (i.e. eth0, lo, Wi-Fi)
 
-**test**: Runs the model against the test dataset
+**test**: Runs the model against the test dataset. If "offline" not set, use Ctr-C to exit the live capture loop and begin the dataset test
 
 **model**: The model of choice: *laya*, *xgboost*, *logistic-regression*, *isolation-forest*
 
@@ -27,22 +29,27 @@ python3 ./ids.py [OPTIONS]
   - [trafficanalyzer.py](./components/trafficanalyzer.py): Extracts features from captured network packets
 - [dataset/](./dataset): Contains the Benign, DoS, and DDoS CSV files from the CICIoT2023 dataset
 - [legacy/](./legacy/): Contains files useful for initial development but no longer necessary for the current implementation
-- [models/](./models/)
-  - [IF.py](./models/IF.py): Our Isolation Forest implementation
-  - [Laya.py](./models/Laya.py): Our Laya implementation
-  - [LR.py](./models/LR.py): Our Logistic Regression implementation
-  - [XGB.py](./models/XGB.py): Our XGBoost implementation
+- [models/](./models/): Model implementations for the IDS
+  - [IF.py](./models/IF.py): Isolation Forest model
+  - [Laya.py](./models/Laya.py): Laya LLM
+  - [LR.py](./models/LR.py): Logistic Regression model
+  - [XGB.py](./models/XGB.py): XGBoost model
 - [results/](./results): Contains images and CSV files of performance-metric results for the models
 - [ids.config](./ids.config): Contains configuration information for the IDS
-- [ids.py](./ids.py): Our IntrusionDetectionSystem class; main runs the IDS code
+- [ids.py](./ids.py): IDS class and system entry-point
 - [README.md](./README.md): The file you're reading write now!
 - [requirements.txt](./requirements.txt): Contains library requirements needed to run the project code
 
-
-## Credits and AI Disclaimer
+## Credits
 
 Developed by [Livium129](https://github.com/Livium129), [calistabrigham](https://github.com/calistabrigham), and [ccunni1530](https://github.com/ccunni1530).
 
 Based on the [foundational IDS base code](https://www.freecodecamp.org/news/build-a-real-time-intrusion-detection-system-with-python/) by Chaitanya Rahalkar.
 
-Aspects of this code, such as the base-ids system and the CSV dataset processing, were debugged with the assistance of AI tools. In particular, we used AI to rewrite the dataset authors' original `example.ipynb` file because it was replete with errors; the fixed version is `SGDClassifier.py`. We ended up using both as templates for our model implementations, and there is still a bit of AI code in use (specifically the `load_and_clean_csv()` and `extract_label_from_filename()` functions); but we wrote each model implementation ourselves without AI assistance. Also, any edits suggested by AI were confirmed for accuracy before manual implementation. Finally, we used AI to facilitate the learning process to understand the concepts behind the core systems of Machine Learning and Intrusion Detection Systems.
+## AI Disclaimer
+
+Aspects of this code, such as the base-ids system and the CSV dataset processing, were debugged with the assistance of AI tools and verified by a human. In particular, it was used rewrite the dataset authors' original `example.ipynb` file because it was replete with errors: the fixed version is `SGDClassifier.py`. 
+
+Both the original and the generated code were used as templates for the model implementations, and some AI code remains in use (specifically the `load_and_clean_csv()` and `extract_label_from_filename()` functions). However, each model's implementation was human-written without AI assistance. 
+
+AI tools were also used to facilitate the learning process, aiding with the understanding of concepts behind the core systems of Machine Learning and Intrusion Detection Systems.
