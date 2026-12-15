@@ -4,104 +4,24 @@ capture, splits traffic into configurable-size windows, and then
 analyzes each of them to check for the presence of a DoS anomaly.
 """
 
-from datetime import datetime
 import argparse
 import asyncio
-import logging
 import json
-import pyshark
-import threading
 import time
-from datetime import datetime
+from components.packetcapture import PacketCapture
+from components.alertsystem import AlertSystem
+from components.trafficanalyzer import TrafficAnalyzer
 from components.detectionengine import (
     LRDetectionEngine,
     XGBDetectionEngine,
     IFDetectionEngine,
     LayaDetectionEngine
 )
-from components.trafficanalyzer import TrafficAnalyzer
 
 CONFIG_FILE = "ids.config"
 
-"""
-Handles continuously captured packets on a given interface using pyshark
-"""
-class PacketCapture:
-    def __init__(self, interface="eth0", output_file="captured.pcap"):
-        self.interface = interface # the network interface on which to run the packet capture
-        self.output_file = output_file
-        self.packets = None # the pyshark handle
-        self.thread = None # the thread to handle the packet capture
-        self.is_running = False
 
-    # Initializes and starts the thread
-    def start(self):
-        self.is_running = True
-        self.thread = threading.Thread(target=self.start_capture, daemon=True)
-        self.thread.start()
-
-    # Configures and starts the packet capture itself
-    def start_capture(self):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            self.packets = pyshark.LiveCapture(
-                interface=self.interface,
-                eventloop=loop,
-                output_file=self.output_file,
-            )
-            self.packets.sniff() # capture all packets on the interface
-        finally:
-            self.is_running = False
-
-    # Stops the packet capture and the thread
-    def stop(self):
-        if self.packets:
-            self.packets.close() # close the packet capture before joining
-        if self.thread:
-            self.thread.join(timeout=2)
-        self.is_running = False
-
-"""
-Handles writing threat alerts to a log file
-"""
-class AlertSystem:
-    def __init__(self, log_file="ids_alerts.log"):
-        self.logger = logging.getLogger("IDS_Alerts") # create a logger
-        self.logger.setLevel(logging.INFO) # set the default logging level to INFO
-
-        # Ensure that new handlers aren't used if there is a previous handler available
-        if not self.logger.handlers:
-            handler = logging.FileHandler(log_file) # create a file handler for the log file
-            formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-            handler.setFormatter(formatter) # set the format of the log string
-            self.logger.addHandler(handler) # add the configured handler
-
-    # Generates an alert for a threat
-    def generate_alert(self, threat, packet_info):
-        # Create an alert with the threat and packet information
-        alert = {
-            "timestamp": datetime.now().isoformat(),
-            "source_ip": packet_info.get("source_ip"),
-            "destination_ip": packet_info.get("destination_ip"),
-            "source_port": packet_info.get("source_port"),
-            "destination_port": packet_info.get("destination_port"),
-            "confidence": threat.get("confidence", 0.0),
-            "details": threat
-        }
-
-        # Log alert as critical if confidence > 0.8
-        if alert["confidence"] > 0.8:
-            self.logger.critical(json.dumps(alert))
-        # Otherwise, log alert as warning
-        else:
-            self.logger.warning(json.dumps(alert))
-
-"""
-Handles running all the components of the IDS
-"""
-class IntrusionDetectionSystem:
-    
+class IntrusionDetectionSystem:    
     """
     Initializes the selected model for packet analysis
     """
@@ -175,6 +95,7 @@ class IntrusionDetectionSystem:
         # Static dataset analysis
         if not live or test:
             self.detection_engine.test_on_dataset()
+
 
 if __name__ == "__main__":
     arg_parser = argparse.ArgumentParser("IDS System")

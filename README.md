@@ -21,20 +21,22 @@ python3 ./ids.py [OPTIONS]
 ## Project Tree
 
 - [components/](./components/)
-  - [detectionengine.py](./components/detectionengine.py)
-  - [trafficanalyzer.py](./components/trafficanalyzer.py)
-- [dataset/](./dataset)
-- [legacy/](./legacy/)
+  - [alertsystem.py](./components/alertsystem.py): Generates and logs threat alerts
+  - [detectionengine.py](./components/detectionengine.py): Contains class wrappers for specific model implementations
+  - [packetcapture.py](./components/packetcapture.py): Continuously captures packets on a given network interface
+  - [trafficanalyzer.py](./components/trafficanalyzer.py): Extracts features from captured network packets
+- [dataset/](./dataset): Contains the Benign, DoS, and DDoS CSV files from the CICIoT2023 dataset
+- [legacy/](./legacy/): Contains files useful for initial development but no longer necessary for the current implementation
 - [models/](./models/)
-  - [IF.py](./models/IF.py)
-  - [Laya.py](./models/Laya.py)
-  - [LR.py](./models/LR.py)
-  - [XGB.py](./models/XGB.py)
-- [results/](./results)
-- [ids.config](./ids.config)
-- [ids.py](./ids.py)
-- [README.md](./README.md)
-- [requirements.txt](./requirements.txt)
+  - [IF.py](./models/IF.py): Our Isolation Forest implementation
+  - [Laya.py](./models/Laya.py): Our Laya implementation
+  - [LR.py](./models/LR.py): Our Logistic Regression implementation
+  - [XGB.py](./models/XGB.py): Our XGBoost implementation
+- [results/](./results): Contains images and CSV files of performance-metric results for the models
+- [ids.config](./ids.config): Contains configuration information for the IDS
+- [ids.py](./ids.py): Our IntrusionDetectionSystem class; main runs the IDS code
+- [README.md](./README.md): The file you're reading write now!
+- [requirements.txt](./requirements.txt): Contains library requirements needed to run the project code
 
 
 ## Credits and AI Disclaimer
