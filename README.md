@@ -40,6 +40,30 @@ python3 ./ids.py [OPTIONS]
 - [README.md](./README.md): The file you're reading write now!
 - [requirements.txt](./requirements.txt): Contains library requirements needed to run the project code
 
+## Results
+
+### Classification
+---
+![binary-classification](./results/Binary%20Classification.png "Binary Classification")
+![grouped-classificatiom](./results/Grouped%20Classification.png "Grouped Classification")
+![multiclass-classification](./results/Multiclass%20Classification.png "Multiclass Classification")
+
+### Isolation Forest
+---
+![isolation-forest](./results/Isolation%20Forest%20Accuracy,%20Precision,%20Recall%20and%20F1%20Score.png "Isolation Forest")
+
+### Logistic Regression
+---
+![logistic-regression](./results/Logistic%20Regression%20Accuracy,%20Precision,%20Recall%20and%20F1%20Score.png "Logistic Regression")
+
+### XGBoost
+---
+![xgboost](./results/XGBoost%20Accuracy,%20Precision,%20Recall%20and%20F1%20Score.png "XGBoost")
+
+### Laya
+---
+![laya](./results/Laya%20Accuracy,%20Precision,%20Recall,%20and%20F1%20Score.png "Laya")
+
 ## Credits
 
 Developed by [Livium129](https://github.com/Livium129), [calistabrigham](https://github.com/calistabrigham), and [ccunni1530](https://github.com/ccunni1530).
