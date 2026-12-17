@@ -1,6 +1,6 @@
 from collections import defaultdict
 from scapy.all import sniff, IP, TCP, UDP
-import math, numpy
+import numpy
 
 class TrafficAnalyzer:
     def __init__(self):

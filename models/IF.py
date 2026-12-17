@@ -9,7 +9,6 @@ import logging
 import os
 import numpy as np
 import pandas as pd
-import pyshark
 from sklearn.ensemble import IsolationForest
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
 from sklearn.preprocessing import StandardScaler

@@ -24,13 +24,13 @@ import random
 from scapy.all import IP, rdpcap, Scapy_Exception, TCP, UDP
 from scapy.utils import EDecimal
 from sklearn.metrics import confusion_matrix
-from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from components.trafficanalyzer import TrafficAnalyzer
 
-# ==========================================
-# 1. Configuration & Column Setup
-# ==========================================
+"""
+Configures the logger and constants used in the program
+and the X columns and y labels for the data
+"""
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("Laya Classifier")
 CONFIG_FILE = "ids.config"
@@ -53,8 +53,8 @@ with open(CONFIG_FILE) as f:
                CAPTURED_DATA,
                WINDOW_SIZE
     )
-    
-# Modified by Calista to remove columns not found in actual CSV files
+
+
 X_columns = [
     "Header_Length",
     "Protocol Type",
@@ -97,7 +97,6 @@ X_columns = [
 y_column = "label"
 
 # Label-mapping dictionaries
-# Modified by Calista to reflect the fact that this project uses only the benign and DoS/DDoS files
 dict_3classes = {
     "BenignTraffic": "Benign",
     "DDoS-RSTFINFlood": "DDoS",
@@ -254,48 +253,26 @@ FEATURE_DESCRIPTIONS = {
     "Variance": "Variance of packet lengths in the flow.",
 }
 
-# ==========================================
-# 2. Memory-Optimized Data Cleaner
-# ==========================================
 """
-Matches the filename against known classes 
-(e.g. 'BenignTraffic2.pcap.csv' -> 'BenignTraffic').
+Extracts the label from the filename
 """
-def extract_label_from_filename(file_path, valid_classes):
+# Matches the filename against known classes (e.g. 'BenignTraffic2.pcap.csv' -> 'BenignTraffic')
+def extract_label_from_filename(file_path):
     filename = os.path.basename(file_path).lower()
 
     # Sort classes by length descending so longer names match first
-    #  (e.g. 'DDoS-SYN_Flood' matches before 'DoS-SYN_Flood')
-    for cls in sorted(valid_classes, key=len, reverse=True):
+    # (e.g. 'DDoS-SYN_Flood' matches before 'DoS-SYN_Flood')
+    for cls in sorted(dict_3classes.keys(), key=len, reverse=True):
         if cls.lower() in filename:
             return cls
 
     raise ValueError(
         f"Could not map file '{os.path.basename(file_path)}' to any known class"
-        " in dict_3classes."
     )
 
 """
-Loads a CSV, cleans infinity/NaN values, and returns valid rows.
+Stream chunks for a bounded sample with the pasted split semantics
 """
-def load_and_clean_csv(file_path, x_cols):
-    # Enforce float32 to cut memory usage by 50%
-    df = pd.read_csv(file_path, usecols=x_cols, dtype={col: np.float32 for col in x_cols})
-
-    # Automatically assigns 'BenignTraffic' for BenignTraffic.pcap.csv, BenignTraffic1.pcap.csv, etc.
-    df["label"] = extract_label_from_filename(
-        file_path, valid_classes=dict_3classes.keys()
-    )
-
-    # Replace infinities and drop NaNs
-    df[x_cols] = df[x_cols].replace([np.inf, -np.inf], np.nan)
-    df = df.dropna(subset=x_cols)
-
-    return df
-
-# ==========================================
-# 3. Stream chunks for a bounded sample with the pasted split semantics
-# ==========================================
 CHUNK_ROWS = 25_000
 MAX_ROWS_PER_CLASS = 1_000
 TEST_FRACTION = 0.2
@@ -464,16 +441,13 @@ def load_and_split_data(classification="3dict"):
         return load_and_split_data_multiclass()
     return _load_and_split_data(classification)
 
-
-"""
-Organize data for multiclass specifically
-"""
+# Organize data for multiclass specifically
 def load_and_split_data_multiclass():
     return _load_and_split_data("multiclass", sample_by_source_label=True)
 
-# ==========================================
-# 4. Fit Laya on training rows and evaluate test rows
-# ==========================================
+"""
+Fit Laya on training rows and evaluate test rows
+"""
 FIELDNAMES = ["Seed", "Accuracy", "Recall", "Precision", "F1-Score"]
 def log_stats(statistics: dict, classification: str):
     log_path = os.path.join(
@@ -498,7 +472,6 @@ def build_laya_state(row):
         "Observed feature values:\n"
         f"{json.dumps(features, separators=(',', ':'))}"
     )
-
 
 def evaluate_test_data(
     agent,

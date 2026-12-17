@@ -7,7 +7,6 @@ analyzes each of them to check for the presence of a DoS anomaly.
 import argparse
 import asyncio
 import json
-import time
 from components.packetcapture import PacketCapture
 from components.alertsystem import AlertSystem
 from components.trafficanalyzer import TrafficAnalyzer

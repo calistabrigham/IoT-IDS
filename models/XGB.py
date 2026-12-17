@@ -17,12 +17,20 @@ from pathlib import Path
 from scapy.all import rdpcap, IP, TCP, UDP, Scapy_Exception
 from components.trafficanalyzer import TrafficAnalyzer
 
-DATASET_DIRECTORY = "./dataset/CSV/"
+DATASET_DIRECTORY = "dataset/CSV/"
 
-# ==========================================
-# 1. Configuration & Column Setup
-# ==========================================
-logger = logging.Logger("SGDClassifier")
+"""
+Configures the logger and constants used in the program
+and the X columns and y labels for the data
+"""
+logger = logging.Logger("XGB Model")
+logger.setLevel(logging.INFO)
+console = logging.StreamHandler()
+console.setLevel(logging.DEBUG)
+formatter = logging.Formatter("%(levelname)s : %(message)s")
+console.setFormatter(formatter)
+logger.addHandler(console)
+
 CONFIG_FILE = "ids.config"
 with open(CONFIG_FILE) as f:
     config = dict(json.loads(f.read()))
@@ -32,7 +40,7 @@ with open(CONFIG_FILE) as f:
     CAPTURED_DATA = config.get("CAPTURED_DATA", "captured.pcap")
     # Adjusts the size of the packet window
     WINDOW_SIZE = int(config.get("WINDOW_SIZE", 100))
-    logger.log(logging.DEBUG, 
+    logger.debug(
                """
                ===Loaded settings===\n
                Dataset directory: %s\n
@@ -133,9 +141,9 @@ dict_2classes = {
     for k, v in dict_3classes.items()
 }
 
-# ==========================================
-# 2. Memory-Optimized Data Cleaner
-# ==========================================
+"""
+Cleans the data and extracts the label from the filename
+"""
 # Matches the filename against known classes (e.g. 'BenignTraffic2.pcap.csv' -> 'BenignTraffic')
 def extract_label_from_filename(file_path):
     filename = os.path.basename(file_path).lower()
@@ -164,9 +172,9 @@ def load_and_clean_csv(file_path, x_cols):
 
     return df
 
-# ==========================================
-# 3. File Discovery & Train/Test Split
-# ==========================================
+"""
+Loads the dataset files and splits them into a training and testing set
+"""
 def load_and_split_data():
     if not os.path.exists(DATASET_DIRECTORY):
         raise FileNotFoundError(
@@ -211,7 +219,7 @@ def load_and_split_data():
     testing_set = pd.concat([testing_set, attack_df[num_benign_rows:]])
 
     # Shuffle both training and testing sets
-    print("Shuffling training and testing sets...")
+    logger.debug("Shuffling training and testing sets...")
     training_set = training_set.sample(frac=1).reset_index(drop=True)
     testing_set = testing_set.sample(frac=1).reset_index(drop=True)
 
@@ -223,36 +231,35 @@ def load_and_split_data():
     return X_train, y_train, X_test, y_test
 
 
-# ==========================================
-# 4. Fit Scaler
-# ==========================================
-def fit_scaler(X_train):    
-    logger.log(logging.INFO, "\n--- Fitting scaler ---")
-    print("Fitting scaler...")
+"""
+Fits a standard scaler to the data
+"""
+def fit_scaler(X_train):
+    logger.debug("Fitting scaler...")
     scaler = StandardScaler()
     scaler.fit(X_train.to_numpy(dtype=np.float32))
     return scaler
 
-# ==========================================
-# 5. Train XGB Classifier on Dataset
-# ==========================================
+"""
+Trains the given model on the training set
+"""
 def train(task_name, X_train, y_train, scaler, label_map=dict_nclasses, params={"tree_method": "hist", "objective": "binary:logistic"}):
-    logger.log(logging.INFO, f"Training {task_name}...")
-    print(f"Training {task_name}...")
+    logger.debug(f"Training {task_name}...")
     
     model = XGBClassifier(**params)
     X = scaler.transform(X_train[X_columns].to_numpy(dtype=np.float32))
 
-    #map the y labels to their integer values
+    # Map the y labels to their integer values
     y_train = y_train.map(label_map)
     
     model.fit(X, y_train)
 
     return model
 
-# ==========================================
-# 6. Evaluate XGB Model on Live Data
-# ==========================================
+"""
+Evaluates data from .pcap file, comparing it against the trained data
+for the given model.
+"""
 def evaluate(task_name, model, scaler, label_map=None, packet_stats:dict=None, traffic_analyzer:TrafficAnalyzer=None):
     logger.debug(f"Evaluating captured traffic using {task_name}...")
     threats = [] # Packet threat list
@@ -354,15 +361,15 @@ def evaluate(task_name, model, scaler, label_map=None, packet_stats:dict=None, t
     
     return threats, metadatas
 
-# ==========================================
-# 7. Evaluate XGB Model on Dataset
-# ==========================================
+"""
+Tests the given model on the testing set
+"""
 def test(task_name, model, X_test, y_test, scaler, label_map=dict_nclasses):
-    logger.log(logging.INFO, f"Testing {task_name}...")
-    print(f"Testing {task_name}...")
+    logger.debug(f"Testing {task_name}...")
 
     X = scaler.transform(X_test[X_columns].to_numpy(dtype=np.float32))
-    #map the y labels to their integer values
+    
+    # Map the y labels to their integer values
     y_test = y_test.map(label_map)
 
     y_pred = model.predict(X)
