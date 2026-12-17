@@ -3,7 +3,11 @@ This repository is a prototype Intrusion Detection System (IDS) that is compatib
 
 The live capture currently classifies traffic into one of two categories, benign and attack, though running the sytem in test mode will show performance metrics across binary, grouped, and multiclass data per the [CICIot2023 dataset](https://www.unb.ca/cic/datasets/iotdataset-2023.html) labels.
 
-<img src="https://media.geeksforgeeks.org/wp-content/uploads/20260411103037753853/IDS.webp" alt="IDS implementation diagram" witdth="200"/>
+<p align="center">
+<kbd>
+<img src="https://media.geeksforgeeks.org/wp-content/uploads/20260411103037753853/IDS.webp" alt="IDS implementation diagram" width="100%"/>
+</kbd>
+</p>
 
 ## Usage
 ```bash
@@ -37,32 +41,29 @@ python3 ./ids.py [OPTIONS]
 - [results/](./results): Contains images and CSV files of performance-metric results for the models
 - [ids.config](./ids.config): Contains configuration information for the IDS
 - [ids.py](./ids.py): IDS class and system entry-point
-- [README.md](./README.md): The file you're reading write now!
+- [README.md](./README.md): The file you're reading right now!
 - [requirements.txt](./requirements.txt): Contains library requirements needed to run the project code
 
 ## Results
 
-### Classification
----
-![binary-classification](./results/Binary%20Classification.png "Binary Classification")
-![grouped-classificatiom](./results/Grouped%20Classification.png "Grouped Classification")
-![multiclass-classification](./results/Multiclass%20Classification.png "Multiclass Classification")
+These are the results from the testing run on the CICIoT2023 dataset. The following graphs are broken down by model and classification strategy.
+The raw data collected can be viewed in the [results/](./results) directory.
 
-### Isolation Forest
----
-![isolation-forest](./results/Isolation%20Forest%20Accuracy,%20Precision,%20Recall%20and%20F1%20Score.png "Isolation Forest")
+### Performance Summary
 
-### Logistic Regression
----
-![logistic-regression](./results/Logistic%20Regression%20Accuracy,%20Precision,%20Recall%20and%20F1%20Score.png "Logistic Regression")
+| Binary Classification | Grouped Classification | Multiclass Classification |
+| --- | --- | --- |
+| <img src="./results/Binary%20Classification.png" alt="Binary Classification" width="100%"/> | <img src="./results/Grouped%20Classification.png" alt="Grouped Classification" width="100%"/> | <img src="./results/Multiclass%20Classification.png" alt="Multiclass Classification" width="100%"/> |
 
-### XGBoost
----
-![xgboost](./results/XGBoost%20Accuracy,%20Precision,%20Recall%20and%20F1%20Score.png "XGBoost")
+### Per-Model Evaluation
 
-### Laya
----
-![laya](./results/Laya%20Accuracy,%20Precision,%20Recall,%20and%20F1%20Score.png "Laya")
+| Isolation Forest | Logistic Regression |
+| --- | --- |
+| <img src="./results/Isolation%20Forest%20Accuracy,%20Precision,%20Recall%20and%20F1%20Score.png" alt="Isolation Forest" width="100%"/> | <img src="./results/Logistic%20Regression%20Accuracy,%20Precision,%20Recall%20and%20F1%20Score.png" alt="Logistic Regression" width="100%"/> |
+
+| XGBoost | Laya |
+| --- | --- |
+| <img src="./results/XGBoost%20Accuracy,%20Precision,%20Recall%20and%20F1%20Score.png" alt="XGBoost" width="100%"/> | <img src="./results/Laya%20Accuracy,%20Precision,%20Recall,%20and%20F1%20Score.png" alt="Laya" width="100%"/> |
 
 ## Credits
 
